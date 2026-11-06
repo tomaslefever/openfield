@@ -23,6 +23,9 @@ async function getSystemAudioStream(): Promise<{ stream: MediaStream; audio: Med
   return { stream, audio: new MediaStream(tracks) }
 }
 
+/** System recordings stop on their own here: a clone reference needs 5–20 s of speech and accepts 30 s at most */
+const SYSTEM_MAX_SECONDS = 30
+
 export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderModalProps) {
   const isSystem = source === 'system'
   const SourceIcon = isSystem ? MonitorSpeaker : Mic
@@ -33,7 +36,8 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
   const [trimStart, setTrimStart] = useState(0)
   const [trimEnd, setTrimEnd] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
+  /** Object URL of the recording (WAV) for the preview player */
+  const [previewUrl, setPreviewUrl] = useState('')
 
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -42,9 +46,13 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
   const bufferRef = useRef<AudioBuffer | null>(null)
   const previewUrlRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const limitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const previewRef = useRef<HTMLAudioElement | null>(null)
 
-  const stopTimer = () => { if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null } }
+  const stopTimer = () => {
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null }
+    if (limitRef.current) { clearTimeout(limitRef.current); limitRef.current = null }
+  }
 
   const cleanup = () => {
     stopTimer()
@@ -87,6 +95,7 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
           setDuration(decoded.duration)
           setTrimStart(0)
           setTrimEnd(decoded.duration)
+          setPreviewUrl(refreshPreviewUrl(decoded))
           setPhase('review')
         } catch {
           setError('No se pudo procesar la grabación. Intentá de nuevo.')
@@ -97,6 +106,7 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
       setPhase('recording')
       setElapsed(0)
       timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000)
+      if (isSystem) limitRef.current = setTimeout(stopRecording, SYSTEM_MAX_SECONDS * 1000)
     } catch (err: any) {
       setError(
         !isSystem
@@ -109,7 +119,7 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
   }
 
   const stopRecording = () => {
-    recorderRef.current?.stop()
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
     stopTimer()
     streamRef.current?.getTracks().forEach(t => t.stop())
     streamRef.current = null
@@ -160,7 +170,8 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
     setDuration(trimmed.duration)
     setTrimStart(0)
     setTrimEnd(trimmed.duration)
-    refreshPreviewUrl(trimmed)
+    pausePreview()
+    setPreviewUrl(refreshPreviewUrl(trimmed))
   }
 
   const resetRecording = () => {
@@ -199,13 +210,18 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
             {phase === 'recording' ? <Square size={22} className="fill-current" /> : <SourceIcon size={26} />}
           </div>
           <p className="text-2xl font-mono text-surface-200 tabular-nums">
-            {phase === 'recording' ? formatTime(elapsed) : phase === 'review' ? formatTime(duration) : '0:00'}
+            {phase === 'review'
+              ? formatTime(duration)
+              : isSystem
+                ? `-${formatTime(Math.max(0, SYSTEM_MAX_SECONDS - (phase === 'recording' ? elapsed : 0)))}`
+                : phase === 'recording' ? formatTime(elapsed) : '0:00'}
           </p>
           <p className="text-[11px] text-surface-500">
-            {phase === 'recording' ? 'Recording... click Stop to finish' :
+            {phase === 'recording' && isSystem ? `Grabando lo que suena… se detiene sola a los ${SYSTEM_MAX_SECONDS} s` :
+             phase === 'recording' ? 'Recording... click Stop to finish' :
              phase === 'processing' ? 'Processing...' :
              phase === 'review' ? 'Review, trim and confirm' :
-             isSystem ? 'Pon a sonar el video o audio y pulsa Grabar: se graba todo lo que suena por la salida' :
+             isSystem ? `Pon a sonar el video y pulsa Grabar: se graba lo que suena por la salida, hasta ${SYSTEM_MAX_SECONDS} s` :
              'Click Record to start'}
           </p>
           {error && <p className="text-[11px] text-red-600 dark:text-red-400 flex items-center gap-1"><AlertCircle size={11} /> {error}</p>}
@@ -288,10 +304,12 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
 
         <audio
           ref={previewRef}
+          src={previewUrl || undefined}
           className="hidden"
           onEnded={() => setPlaying(false)}
           onPause={() => setPlaying(false)}
-          onTimeUpdate={() => setCurrentTime(previewRef.current?.currentTime || 0)}
+          // Play only the region between the trim markers
+          onTimeUpdate={() => { const el = previewRef.current; if (el && el.currentTime >= trimEnd) el.pause() }}
           onLoadedMetadata={() => { if (previewRef.current) previewRef.current.currentTime = trimStart }}
         />
       </div>
