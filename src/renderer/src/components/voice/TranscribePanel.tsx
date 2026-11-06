@@ -4,7 +4,19 @@ import { Check, Copy, FileText, FolderOpen, Loader, Mic, Subtitles, Upload, Wand
 import { AudioLibraryPicker } from './AudioLibraryPicker'
 import { RecorderModal } from './RecorderModal'
 
-interface Media { base64: string; mime: string; fileName: string; duration?: number }
+/**
+ * What gets transcribed. Local files travel by `path` (main reads them in place, so a long video
+ * never crosses IPC as base64); library picks, recordings and files without a path (dragged from a
+ * browser) as `base64`. `previewUrl` is an object URL for the player.
+ */
+interface Media {
+  mime: string
+  fileName: string
+  duration?: number
+  base64?: string
+  path?: string
+  previewUrl?: string
+}
 interface Segment { start: number; end: number; text: string }
 interface Transcript {
   text: string
@@ -63,10 +75,16 @@ export function TranscribePanel() {
     api()?.info().then((i: any) => setConfigured(!!i?.configured)).catch(() => setConfigured(false))
   }, [])
 
+  // Object URL of the file being previewed, released when it changes or the panel closes
+  const previewUrlRef = useRef<string | null>(null)
+  useEffect(() => () => { if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current) }, [])
+
   const isVideo = !!media?.mime.startsWith('video/')
-  const mediaSrc = media ? `data:${media.mime};base64,${media.base64}` : ''
+  const mediaSrc = media ? media.previewUrl || `data:${media.mime};base64,${media.base64}` : ''
 
   const choose = (m: Media | null) => {
+    if (previewUrlRef.current && previewUrlRef.current !== m?.previewUrl) URL.revokeObjectURL(previewUrlRef.current)
+    previewUrlRef.current = m?.previewUrl || null
     setMedia(m)
     setResult(null)
     setText('')
@@ -78,6 +96,14 @@ export function TranscribePanel() {
       toast.error('Elige un archivo de audio o vídeo')
       return
     }
+    const mime = file.type || 'application/octet-stream'
+    let filePath = ''
+    try { filePath = api()?.pathForFile?.(file) || '' } catch {}
+    if (filePath) {
+      choose({ path: filePath, mime, fileName: file.name, previewUrl: URL.createObjectURL(file) })
+      return
+    }
+    // No path on disk: send the bytes, capped so the base64 copy stays reasonable
     if (file.size > 500 * 1024 * 1024) {
       toast.error('El archivo es demasiado grande (máximo 500 MB)')
       return
@@ -89,7 +115,9 @@ export function TranscribePanel() {
     if (!media) return
     setTranscribing(true)
     try {
-      const res: Transcript = await api()?.fromBase64({ ...media, language })
+      const res: Transcript = media.path
+        ? await api()?.fromPath(media.path, language)
+        : await api()?.fromBase64({ base64: media.base64, mime: media.mime, fileName: media.fileName, language })
       setResult(res)
       setText(res.plain)
       setView('text')

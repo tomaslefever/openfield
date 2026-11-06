@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const electronAPI = {
   assets: {
@@ -123,6 +123,9 @@ const electronAPI = {
   transcription: {
     info: () => ipcRenderer.invoke('transcription:info'),
     fromBase64: (params: any) => ipcRenderer.invoke('transcription:fromBase64', params),
+    fromPath: (filePath: string, language?: string) => ipcRenderer.invoke('transcription:fromPath', filePath, language),
+    /** Disk path of a File from an <input> or a drop ('' when it has none, e.g. dragged from a browser) */
+    pathForFile: (file: File) => webUtils.getPathForFile(file),
     fromAsset: (assetId: string, language?: string) => ipcRenderer.invoke('transcription:fromAsset', assetId, language),
     save: (params: any) => ipcRenderer.invoke('transcription:save', params),
   },
