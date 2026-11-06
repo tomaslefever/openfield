@@ -14,7 +14,12 @@ interface RecorderModalProps {
 
 /** System audio: Chromium only shares it alongside a screen, so the video track is kept but not recorded */
 async function getSystemAudioStream(): Promise<{ stream: MediaStream; audio: MediaStream }> {
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+  // Raw output as it plays: Chromium's voice processing (echo cancel, noise suppression, auto gain)
+  // and a mono downmix would make music and voices sound muffled
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 },
+  })
   const tracks = stream.getAudioTracks()
   if (!tracks.length) {
     stream.getTracks().forEach((t) => t.stop())
@@ -77,7 +82,9 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
         audio = stream
       }
       streamRef.current = stream
-      const recorder = new MediaRecorder(audio)
+      // Opus at 320 kbps is transparent; the browser default is tuned for speech and loses detail
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t))
+      const recorder = new MediaRecorder(audio, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 320_000 })
       // The capture can end on its own (output device unplugged, sharing stopped): keep what was recorded
       audio.getAudioTracks()[0]?.addEventListener('ended', () => { if (recorder.state === 'recording') stopRecording() })
       recorderRef.current = recorder
@@ -88,7 +95,8 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
         try {
           const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
           const arrayBuffer = await blob.arrayBuffer()
-          const audioCtx = audioCtxRef.current || new AudioContext({ sampleRate: 44100 })
+          // Opus is always 48 kHz: decode at that rate so the WAV is not resampled
+          const audioCtx = audioCtxRef.current || new AudioContext({ sampleRate: 48000 })
           audioCtxRef.current = audioCtx
           const decoded = await audioCtx.decodeAudioData(arrayBuffer)
           bufferRef.current = decoded
