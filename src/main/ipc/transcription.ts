@@ -21,6 +21,14 @@ export function registerTranscriptionHandlers({ handle }: IpcContext) {
   handle('transcription:info', () => ({ configured: hasFalKey() }))
   handle('transcription:fromBase64', (_e, params) => transcribeBase64(params || {}))
   handle('transcription:fromAsset', (_e, assetId: string, language?: string) => transcribeFile(assetMediaPath(assetId), { language }))
+  // Local files go by path: ffmpeg reads them in place, so a long video never crosses IPC as base64
+  handle('transcription:fromPath', async (_e, filePath: string, language?: string) => {
+    const file = String(filePath || '')
+    if (!path.isAbsolute(file)) throw new Error('Ruta de archivo no válida')
+    const stat = await fs.stat(file).catch(() => null)
+    if (!stat?.isFile()) throw new Error('No se encontró el archivo')
+    return transcribeFile(file, { language })
+  })
 
   handle('transcription:save', async (event, params: { content: string; name?: string; format: 'txt' | 'srt' }) => {
     const content = String(params?.content || '')
