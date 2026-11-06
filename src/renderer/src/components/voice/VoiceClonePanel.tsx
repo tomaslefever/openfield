@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { AudioLines, FolderOpen, Loader, Mic, Plus, RefreshCw, Sparkles, Trash2, Upload, Wand2, X } from 'lucide-react'
+import { AudioLines, FolderOpen, Loader, Mic, MonitorSpeaker, Plus, RefreshCw, Sparkles, Trash2, Upload, Wand2, X } from 'lucide-react'
 import { AudioLibraryPicker } from './AudioLibraryPicker'
 import { RecorderModal } from './RecorderModal'
 import { AudioTrimEditor } from './AudioTrimEditor'
@@ -72,7 +72,8 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
   const [transcribing, setTranscribing] = useState(false)
   const [cloning, setCloning] = useState(false)
   const [showPicker, setShowPicker] = useState(false)
-  const [showRecorder, setShowRecorder] = useState(false)
+  /** Which recorder is open: the microphone or what is playing through the speakers */
+  const [recorder, setRecorder] = useState<'mic' | 'system' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Generation
@@ -355,7 +356,14 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
                   <span className="w-full text-center mb-1">Arrastra un audio aquí o</span>
                   <button onClick={() => fileRef.current?.click()} className="btn-secondary flex items-center gap-1.5"><Upload size={13} /> Subir archivo</button>
                   <button onClick={() => setShowPicker(true)} className="btn-secondary flex items-center gap-1.5"><FolderOpen size={13} /> Biblioteca</button>
-                  <button onClick={() => setShowRecorder(true)} className="btn-secondary flex items-center gap-1.5"><Mic size={13} /> Grabar</button>
+                  <button onClick={() => setRecorder('mic')} className="btn-secondary flex items-center gap-1.5"><Mic size={13} /> Grabar</button>
+                  <button
+                    onClick={() => setRecorder('system')}
+                    className="btn-secondary flex items-center gap-1.5"
+                    title="Graba lo que está sonando en el computador, por ejemplo un video de YouTube"
+                  >
+                    <MonitorSpeaker size={13} /> Grabar sistema
+                  </button>
                   <input ref={fileRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = '' }} />
                 </div>
               )}
@@ -456,7 +464,7 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
       </div>
 
       {showPicker && <AudioLibraryPicker onClose={() => setShowPicker(false)} onSelect={(a) => { setReference(a); setShowPicker(false) }} />}
-      {showRecorder && <RecorderModal onClose={() => setShowRecorder(false)} onConfirm={(a) => { setReference(a); setShowRecorder(false) }} />}
+      {recorder && <RecorderModal key={recorder} source={recorder} onClose={() => setRecorder(null)} onConfirm={(a) => { setReference(a); setRecorder(null) }} />}
     </div>
   )
 }

@@ -1,13 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Mic, Square, Play, Pause, Loader, X, Check, RotateCcw, Scissors, AlertCircle } from 'lucide-react'
+import { Mic, MonitorSpeaker, Square, Play, Pause, Loader, X, Check, RotateCcw, Scissors, AlertCircle } from 'lucide-react'
 import { audioBufferToBase64, formatTime } from '../../lib/wav'
 
 interface RecorderModalProps {
   onClose: () => void
   onConfirm: (audio: { base64: string; mime: string; fileName: string; duration?: number }) => void
+  /**
+   * 'mic' (default) records the microphone; 'system' records what is playing through the speakers
+   * (a YouTube video, a call), granted by main/services/system-audio.ts.
+   */
+  source?: 'mic' | 'system'
 }
 
-export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
+/** System audio: Chromium only shares it alongside a screen, so the video track is kept but not recorded */
+async function getSystemAudioStream(): Promise<{ stream: MediaStream; audio: MediaStream }> {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+  const tracks = stream.getAudioTracks()
+  if (!tracks.length) {
+    stream.getTracks().forEach((t) => t.stop())
+    throw new Error('no-system-audio')
+  }
+  return { stream, audio: new MediaStream(tracks) }
+}
+
+export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderModalProps) {
+  const isSystem = source === 'system'
+  const SourceIcon = isSystem ? MonitorSpeaker : Mic
   const [phase, setPhase] = useState<'idle' | 'recording' | 'processing' | 'review'>('idle')
   const [error, setError] = useState('')
   const [elapsed, setElapsed] = useState(0)
@@ -42,9 +60,18 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
   const startRecording = async () => {
     setError('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      let stream: MediaStream
+      let audio: MediaStream
+      if (isSystem) {
+        ({ stream, audio } = await getSystemAudioStream())
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        audio = stream
+      }
       streamRef.current = stream
-      const recorder = new MediaRecorder(stream)
+      const recorder = new MediaRecorder(audio)
+      // The capture can end on its own (output device unplugged, sharing stopped): keep what was recorded
+      audio.getAudioTracks()[0]?.addEventListener('ended', () => { if (recorder.state === 'recording') stopRecording() })
       recorderRef.current = recorder
       chunksRef.current = []
       recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data) }
@@ -70,8 +97,14 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
       setPhase('recording')
       setElapsed(0)
       timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000)
-    } catch {
-      setError('No se pudo acceder al micrófono. Revisá los permisos del sistema.')
+    } catch (err: any) {
+      setError(
+        !isSystem
+          ? 'No se pudo acceder al micrófono. Revisá los permisos del sistema.'
+          : err?.message === 'no-system-audio'
+            ? 'Este sistema no entregó el audio de salida. En macOS hace falta una versión reciente y el permiso de grabación de pantalla.'
+            : 'No se pudo capturar el audio del sistema. Revisá los permisos de grabación de pantalla.',
+      )
     }
   }
 
@@ -143,7 +176,7 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
     const buf = bufferRef.current
     if (!buf) return
     const { base64, mime } = audioBufferToBase64(buf)
-    onConfirm({ base64, mime, fileName: `recording-${Date.now()}.wav`, duration: buf.duration })
+    onConfirm({ base64, mime, fileName: `${isSystem ? 'system' : 'recording'}-${Date.now()}.wav`, duration: buf.duration })
   }
 
   const trimPct = trimEnd > trimStart && duration > 0 ? Math.round(((trimEnd - trimStart) / duration) * 100) : 0
@@ -153,7 +186,7 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
       <div className="modal-surface w-[420px] max-w-[92vw] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <p className="text-sm font-semibold text-surface-100 flex items-center gap-2">
-            <Mic size={15} className="text-accent-400" /> Record audio
+            <SourceIcon size={15} className="text-accent-400" /> {isSystem ? 'Grabar audio del sistema' : 'Record audio'}
           </p>
           <button onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center text-surface-500 hover:text-ink hover:bg-surface-800 transition-colors">
             <X size={15} />
@@ -163,7 +196,7 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
         {/* Timer / status */}
         <div className="flex flex-col items-center gap-3 py-4">
           <div className={`w-20 h-20 rounded-full flex items-center justify-center border-2 transition-colors ${phase === 'recording' ? 'border-red-500 text-red-600 dark:text-red-400 animate-pulse' : 'border-surface-700 text-surface-400'}`}>
-            {phase === 'recording' ? <Square size={22} className="fill-current" /> : <Mic size={26} />}
+            {phase === 'recording' ? <Square size={22} className="fill-current" /> : <SourceIcon size={26} />}
           </div>
           <p className="text-2xl font-mono text-surface-200 tabular-nums">
             {phase === 'recording' ? formatTime(elapsed) : phase === 'review' ? formatTime(duration) : '0:00'}
@@ -172,6 +205,7 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
             {phase === 'recording' ? 'Recording... click Stop to finish' :
              phase === 'processing' ? 'Processing...' :
              phase === 'review' ? 'Review, trim and confirm' :
+             isSystem ? 'Pon a sonar el video o audio y pulsa Grabar: se graba todo lo que suena por la salida' :
              'Click Record to start'}
           </p>
           {error && <p className="text-[11px] text-red-600 dark:text-red-400 flex items-center gap-1"><AlertCircle size={11} /> {error}</p>}
@@ -181,7 +215,7 @@ export function RecorderModal({ onClose, onConfirm }: RecorderModalProps) {
         <div className="flex items-center justify-center gap-2 mb-3">
           {phase === 'idle' && (
             <button onClick={startRecording} className="px-5 py-2 bg-red-600 hover:bg-red-500 text-white rounded-pill text-xs font-medium transition-colors flex items-center gap-1.5">
-              <Mic size={13} /> Record
+              <SourceIcon size={13} /> {isSystem ? 'Grabar' : 'Record'}
             </button>
           )}
           {phase === 'recording' && (
