@@ -123,14 +123,14 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     id: 'gpt-image-2.6-flare',
     name: 'GPT Image 2.6 Flare',
     kind: 'image',
-    modelIds: ['gpt-image-2-6/flare-text-to-image', 'openai/gpt-image-2.6/flare/text-to-image', 'openai/gpt-image-2.6-flare'],
+    modelIds: ['gpt-image-2-6/flare-text-to-image', 'openai/gpt-image-2.6/flare/text-to-image', 'openai/gpt-image-2.6-flare', 'apimart/gpt-image-2.6-flare'],
     resolutions: ['1k', '2k', '4k'],
   },
   {
     id: 'gpt-image-2.6-sunburst',
     name: 'GPT Image 2.6 Sunburst',
     kind: 'image',
-    modelIds: ['gpt-image-2-6/sunburst-text-to-image', 'openai/gpt-image-2.6/sunburst/text-to-image', 'openai/gpt-image-2.6-sunburst'],
+    modelIds: ['gpt-image-2-6/sunburst-text-to-image', 'openai/gpt-image-2.6/sunburst/text-to-image', 'openai/gpt-image-2.6-sunburst', 'apimart/gpt-image-2.6-sunburst'],
     resolutions: ['1k', '2k', '4k'],
   },
   {

@@ -416,6 +416,26 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         }
       }
 
+      case 'gpt-image-2.6': {
+        // docs.apimart.ai/en/api-reference/images/gpt-image-2.6/generation
+        const media = await this.collectMedia(payload)
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u).slice(0, 16)
+        const resolution = resStr.includes('4k') ? '4k' : resStr.includes('2k') ? '2k' : '1k'
+        const allowed = modelDef.aspectRatios || []
+        // "auto" (or no size) lets an edit inherit the input image's aspect ratio
+        const size = allowed.includes(aspect) && aspect !== 'auto' ? aspect : 'auto'
+        return {
+          model: apiModel,
+          prompt,
+          size,
+          resolution,
+          // "auto" reserves funds at max and quality varies run to run; high matches Replicate/fal
+          quality: 'high',
+          n: 1,
+          ...(images.length > 0 ? { image_urls: images } : {}),
+        }
+      }
+
       case 'flux-3': {
         // docs.apimart.ai/en/api-reference/images/flux-3-image(-klein)/generation
         const media = await this.collectMedia(payload)

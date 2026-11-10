@@ -76,6 +76,42 @@ export const APIMART_IMAGE_MODELS: ApimartModelDef[] = [
     ],
     unit: 'img',
   },
+  // GPT Image 2.6 (docs.apimart.ai/en/api-reference/images/gpt-image-2.6/generation): billed by
+  // tokens (image output 240 credits per 1M, ~$24, 20% below OpenAI). Openfield sends quality
+  // "high"; per-image prices are estimates from OpenAI's high-quality token counts. The -ext
+  // variants exist on the model pages but are undocumented, so they are not offered.
+  {
+    id: 'gpt-image-2.6-flare',
+    name: 'GPT Image 2.6 Flare',
+    category: 'OpenAI',
+    type: 'image',
+    supportedTasks: ['T2I', 'I2I'],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
+    pricing: [
+      { resolution: '1K', cost: 0.104 },
+      { resolution: '2K', cost: 0.40 },
+      { resolution: '4K', cost: 0.80 },
+    ],
+    unit: 'img',
+    builder: 'gpt-image-2.6',
+  },
+  {
+    id: 'gpt-image-2.6-sunburst',
+    name: 'GPT Image 2.6 Sunburst',
+    category: 'OpenAI',
+    type: 'image',
+    supportedTasks: ['T2I', 'I2I'],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
+    pricing: [
+      { resolution: '1K', cost: 0.104 },
+      { resolution: '2K', cost: 0.40 },
+      { resolution: '4K', cost: 0.80 },
+    ],
+    unit: 'img',
+    builder: 'gpt-image-2.6',
+  },
   {
     id: 'seedream-4.5',
     name: 'Seedream 4.5',

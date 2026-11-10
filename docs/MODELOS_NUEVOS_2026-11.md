@@ -250,3 +250,20 @@ Integrado en código, sin probar en vivo (ninguna generación pagada):
 - **ElevenLabs**: Eleven v4 Turbo, Video to Music (MCP).
 
 Bloqueado o descartado: `whisper-1` → `gpt-transcribe` (sin timestamps ni traducción), Gemini Omni 1.2 Flash en APIMart (sin docs), MiniMax H3 Omni y Eleven v4 en MachGen (sin docs), Kling 4.0 en Higgsfield (sin docs).
+
+### Actualización 2026-11-06: GPT Image 2.6
+
+- **APIMart**: GPT Image 2.6 Flare y Sunburst integrados (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`), ya disponibles. Se cobran por tokens (salida de imagen 240 créditos por 1M, unos $24, 20% bajo OpenAI). Openfield envía `quality: "high"`; con `auto` APIMart reserva al precio de `max` y la calidad varía. Las variantes `-ext` aparecen en las páginas del modelo pero no están documentadas: no se ofrecen.
+- **KIE**: Flare y Sunburst pasaron a cobrar por tokens ($27 por 1M de salida). El precio por imagen se corrigió de $0.03 / $0.05 / $0.08 (copiado de la 2.5) a $0.117 / $0.45 / $0.90 en 1K / 2K / 4K, estimado en calidad alta. KIE no tiene campo de calidad, así que es un tope hasta confirmarlo con una generación real.
+- Precios estimados desde los tokens de OpenAI en calidad alta (1K ≈ $0.13, 2K ≈ $0.50, 4K ≈ $1.00 a precio de lista): KIE × 0.9, APIMart × 0.8. Ojo: en calidad baja y media la 2.6 consume 4,2× y 3,3× los tokens de salida de la 2.5.
+
+### Actualización 2026-11-10: correo de KIE
+
+Integrados en KIE, sin probar en vivo:
+
+- **Gemini Omni 1.2 Flash** (`google/gemini-omni-flash-1-2`): por segundo, 360p $0.02, 720p $0.045, 1080p $0.05, 4K $0.11. Un solo modelo que elige el modo por las entradas: texto con hasta 6 imágenes de referencia o primer frame (3–15 s), primer + último frame (3–10 s), o edición con un video (≤ 15 s, se cobra el largo del video, sin duración). Audio siempre activo; no acepta voces ni personajes Omni. Ojo: la página de KIE aún dice "Not Live" en el README, aunque el formulario, la API y el correo ya lo anuncian.
+- **PixVerse V6 Max** (`pixverse-v6-max/text-to-video`, `/image-to-video`): 1–15 s, 360p–1080p en el campo `quality`, audio opcional (`generate_audio_switch`). Imagen a video con una sola imagen, que define la relación de aspecto. Sin último frame ni referencias.
+- **KIE Video Upscale** (`video/upscale`): 1080P / 2K / 4K a $0.0075 / $0.015 / $0.03 por segundo del clip. Video público de hasta 50 MB y 60 s; mantiene duración, fps y audio.
+- **Grok Imagine Video 1.5**: fotogramas intermedios (`keyframes`, hasta 4, `{ url, timestamp_s }`). Con primer frame, las imágenes adjuntas después de la primera se reparten en segundos enteros dentro del clip. 1080p confirmado a 8 créditos/s.
+- Ya estaban y el correo confirma sus precios: GPT Image 2.6, Kling 4.0, Kling 4.0 Flash, OmniHuman 2.0, FLUX 3 Klein.
+- No se integró: Nemotron 3.5 Transcribe (candidato para subtítulos automáticos), Kimi K3.1 Pro, GPT-6.1 Terra, covers de Suno por id y pistas a WAV.

@@ -906,6 +906,8 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }, [isMarketingStudio, msPresetsLoaded, msLoadingPresets, msPresetId])
   const isSeedance = !!(currentModel.t2vId?.startsWith('bytedance/') || currentModel.i2vId?.startsWith('bytedance/')) && !isHiggsfield
   const isPixverseV6 = !!(currentModel.t2vId?.startsWith('pixverse-v6/') || currentModel.i2vId?.startsWith('pixverse-v6/') || currentModel.fflfId?.startsWith('pixverse-v6/'))
+  // PixVerse V6 Max: separate KIE models with an audio switch and "-audio" rates (no reference mode)
+  const isPixverseV6Max = !!currentModel.t2vId?.startsWith('pixverse-v6-max/')
   const isGrok = !!(currentModel.t2vId?.startsWith('grok-imagine/') || currentModel.i2vId?.startsWith('grok-imagine/')) || currentModel.extendId?.startsWith('grok-imagine/')
   const isMinimaxH3 = !!(currentModel.t2vId?.startsWith('minimax-h3/') || currentModel.i2vId?.startsWith('minimax-h3/'))
   const isFlux3Max = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3-max/')
@@ -1282,7 +1284,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }, [seedanceMode])
 
   useEffect(() => { lastFrameRef.current = lastFrameBase64 }, [lastFrameBase64])
-  const effectiveResolution = (soundEnabled && isKling && !isHiggsfield && resolution !== '4k') ? resolution + '-audio' : (soundEnabled && isPixverseV6) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId?.startsWith('apimart/veo3.1-')) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId === 'kwaivgi/kling-v3-video' && resolution !== '4K') ? resolution + '-audio' : resolution
+  const effectiveResolution = (soundEnabled && isKling && !isHiggsfield && resolution !== '4k') ? resolution + '-audio' : (soundEnabled && (isPixverseV6 || isPixverseV6Max)) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId?.startsWith('apimart/veo3.1-')) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId === 'kwaivgi/kling-v3-video' && resolution !== '4K') ? resolution + '-audio' : resolution
   // PixVerse V6 routes to a single model: use the price table of the routed mode
   const activeModelId = getActiveModelId()
   const activePixversePrices = isPixverseV6 ? (activeModelId === 'pixverse-v6/reference-to-video' ? PIXVERSE_REF_PRICES : PIXVERSE_T2V_PRICES) : undefined
@@ -3266,7 +3268,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   Multi-shot
                 </button>
               )}
-              {(isKling || isSeedance || isPixverseV6 || isWan3 || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
+              {(isKling || isSeedance || isPixverseV6 || isPixverseV6Max || isWan3 || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
                 <button onClick={() => setSoundEnabled(!soundEnabled)}
                   title={soundEnabled ? 'Sonido / Audio activado' : 'Sonido / Audio desactivado'}
                   className={`flex items-center justify-center h-7 px-2.5 py-1 rounded-pill text-[11px] font-medium border transition-all shadow-sm ${

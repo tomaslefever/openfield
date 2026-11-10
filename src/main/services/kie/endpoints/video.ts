@@ -437,12 +437,88 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
     return createTask(client, params.model, klingInput)
   }
 
+  // Gemini Omni 1.2 Flash (docs.kie.ai/market/google/gemini-omni-flash-1-2): one model, the mode
+  // follows the inputs. A video (video_list, ≤ 15 s) → editing: no duration, billed for the input
+  // length. Else a first frame (+ last frame, 3–10 s) or text with up to 6 reference images
+  // (3–15 s). Images + 2 per video ≤ 7. Audio is always generated; no Omni voices or characters.
+  if (params.model === 'google/gemini-omni-flash-1-2') {
+    const res = String(params.resolution || '').toLowerCase()
+    const omniInput: Record<string, any> = {
+      prompt: params.prompt || '',
+      resolution: ['360p', '720p', '1080p', '4k'].includes(res) ? res : '720p',
+      aspect_ratio: params.aspectRatio === '9:16' || params.aspectRatio === 'auto' ? params.aspectRatio : '16:9',
+    }
+    const ffRef = params.firstFrameBase64 || params.firstFrameUrl ? { base64: params.firstFrameBase64, url: params.firstFrameUrl } : undefined
+    const lfRef = params.lastFrameBase64 || params.lastFrameUrl ? { base64: params.lastFrameBase64, url: params.lastFrameUrl } : undefined
+    const videoUrl = await uploadRef(client, params.videoRefs?.[0], 'video/mp4')
+    // Frames are exclusive with videos and reference images; a last frame needs a first frame
+    const useFrames = !videoUrl && !!ffRef
+    const refInputs = useFrames ? imageInputsOf(params) : [...(ffRef ? [ffRef] : []), ...imageInputsOf(params), ...(lfRef ? [lfRef] : [])]
+    if (videoUrl) {
+      omniInput.video_list = [videoUrl]
+    } else {
+      const maxDur = useFrames && lfRef ? 10 : 15
+      omniInput.duration = Math.min(maxDur, Math.max(3, Math.round(Number(params.duration) || 8)))
+    }
+    if (useFrames) {
+      omniInput.first_frame_url = await uploadRef(client, ffRef, 'image/png')
+      const lastFrame = lfRef ? await uploadRef(client, lfRef, 'image/png') : undefined
+      if (lastFrame) omniInput.last_frame_url = lastFrame
+    } else {
+      const slots = videoUrl ? 5 : 6
+      const imageUrls: string[] = []
+      for (const ref of refInputs) {
+        if (imageUrls.length >= slots) break
+        const url = await uploadRef(client, ref, 'image/png')
+        if (url && !imageUrls.includes(url)) imageUrls.push(url)
+      }
+      if (imageUrls.length) omniInput.image_urls = imageUrls
+    }
+    return createTask(client, params.model, omniInput)
+  }
+
+  // PixVerse V6 Max (docs.kie.ai/market/pixverse/v6-max-*): text-to-video, or image-to-video with
+  // exactly one image (the output follows its aspect ratio). 1–15 s, 360p–1080p in "quality",
+  // optional audio. No last frame, references, negative prompt or storyboard.
+  if (params.model === 'pixverse-v6-max/text-to-video' || params.model === 'pixverse-v6-max/image-to-video') {
+    if (params.lastFrameBase64 || params.lastFrameUrl) {
+      throw new Error('PixVerse V6 Max no admite último frame: usa solo una imagen inicial.')
+    }
+    const res = String(params.resolution || '').toLowerCase().replace('-audio', '')
+    const pvInput: Record<string, any> = {
+      prompt: params.prompt || '',
+      quality: ['360p', '540p', '720p', '1080p'].includes(res) ? res : '720p',
+      duration: Math.min(15, Math.max(1, Math.round(Number(params.duration) || 5))),
+      generate_audio_switch: !!params.sound,
+    }
+    const image = (await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png'))
+      || (await uploadRef(client, imageInputsOf(params)[0], 'image/png'))
+    if (image) {
+      pvInput.image_urls = [image]
+      return createTask(client, 'pixverse-v6-max/image-to-video', pvInput)
+    }
+    const ratios = ['16:9', '4:3', '1:1', '3:4', '9:16', '2:3', '3:2', '21:9']
+    pvInput.aspect_ratio = params.aspectRatio && ratios.includes(params.aspectRatio) ? params.aspectRatio : '16:9'
+    return createTask(client, 'pixverse-v6-max/text-to-video', pvInput)
+  }
+
+  // KIE Video Upscale (docs.kie.ai/market/kie/video-upscale): one public source video (≤ 50 MB,
+  // ≤ 60 s, checked after download) fitted into a 1080P / 2K / 4K box. Length, fps and audio kept.
+  if (params.model === 'video/upscale') {
+    const videoUrl = await uploadRef(client, params.videoRefs?.[0], 'video/mp4')
+    if (!videoUrl) throw new Error('KIE Video Upscale necesita un video de origen.')
+    const res = String(params.resolution || '').toUpperCase()
+    return createTask(client, params.model, { video_url: videoUrl, resolution: ['1080P', '2K', '4K'].includes(res) ? res : '2K' })
+  }
+
   // Grok Imagine Video 1.5 Preview: image_urls is required (one image, cited as @image1); first and
   // last frame optional, first frame alone doubles as the image. 1–15 s, 480p/720p/1080p.
+  // With a first frame, attached images after the first become mid-video keyframes (up to 4).
   if (params.model === 'grok-imagine-video-1-5-preview') {
     const firstFrame = await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png')
     const lastFrame = await uploadRef(client, { base64: params.lastFrameBase64, url: params.lastFrameUrl }, 'image/png')
-    const image = (await uploadRef(client, imageInputsOf(params)[0], 'image/png')) || firstFrame
+    const grokImages = imageInputsOf(params)
+    const image = (await uploadRef(client, grokImages[0], 'image/png')) || firstFrame
     if (!image) throw new Error('Grok Imagine Video 1.5 necesita una imagen o un primer frame')
     const res = String(params.resolution || '').toLowerCase()
     const grokInput: Record<string, any> = {
@@ -455,6 +531,19 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
     if (firstFrame) grokInput.first_frame_url = firstFrame
     if (lastFrame) grokInput.last_frame_url = lastFrame
     if (params.sound !== undefined) grokInput.enable_audio = !!params.sound
+    // Keyframes ({ url, timestamp_s }): whole seconds strictly inside the clip, ≥ 1/3 s apart.
+    // Spread evenly; at most duration − 1 of them so every timestamp is a distinct second.
+    if (firstFrame && grokImages.length > 1) {
+      const dur: number = grokInput.duration
+      const keyframeUrls: string[] = []
+      for (const ref of grokImages.slice(1, 1 + Math.min(4, dur - 1))) {
+        const url = await uploadRef(client, ref, 'image/png')
+        if (url) keyframeUrls.push(url)
+      }
+      if (keyframeUrls.length) {
+        grokInput.keyframes = keyframeUrls.map((url, i) => ({ url, timestamp_s: Math.round(((i + 1) * dur) / (keyframeUrls.length + 1)) }))
+      }
+    }
     return createTask(client, params.model, grokInput)
   }
 

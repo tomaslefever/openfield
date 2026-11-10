@@ -95,17 +95,18 @@ export const IMAGE_MODELS: ModelPricing[] = [
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '16:27', '27:16', '8:9', '9:8'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
-  // GPT Image 2.6 (KIE): Flare/Sunburst bill by tokens (image output $27 per 1M); per-image prices
-  // are estimates carried over from 2.5. Economy: flat $0.025, 1K only, fewer aspect ratios.
+  // GPT Image 2.6 (KIE): Flare/Sunburst bill by tokens (image output $27 per 1M, 10% below OpenAI).
+  // KIE has no quality field, so per-image prices are estimated at high quality (OpenAI token
+  // counts × 0.9) — an upper bound until a real run confirms them. Economy: flat $0.025, 1K only.
   { name: 'GPT Image 2.6 Flare', category: 'OpenAI', unit: 'img',
     t2iId: 'gpt-image-2-6/flare-text-to-image', i2iId: 'gpt-image-2-6/flare-image-to-image',
-    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.05 }, { resolution: '4K', cost: 0.08 }],
+    prices: [{ resolution: '1K', cost: 0.117 }, { resolution: '2K', cost: 0.45 }, { resolution: '4K', cost: 0.90 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
   { name: 'GPT Image 2.6 Sunburst', category: 'OpenAI', unit: 'img',
     t2iId: 'gpt-image-2-6/sunburst-text-to-image', i2iId: 'gpt-image-2-6/sunburst-image-to-image',
-    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.05 }, { resolution: '4K', cost: 0.08 }],
+    prices: [{ resolution: '1K', cost: 0.117 }, { resolution: '2K', cost: 0.45 }, { resolution: '4K', cost: 0.90 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
@@ -476,6 +477,19 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.09 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] },
+  // GPT Image 2.6 (APIMart): token-billed, sent at quality "high"; per-image prices are estimates
+  { name: 'GPT Image 2.6 Flare (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
+    t2iId: 'apimart/gpt-image-2.6-flare', i2iId: 'apimart/gpt-image-2.6-flare',
+    prices: [{ resolution: '1K', cost: 0.104 }, { resolution: '2K', cost: 0.40 }, { resolution: '4K', cost: 0.80 }],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
+    refTags: { image: 'Image %d', skipTagValidation: true } },
+  { name: 'GPT Image 2.6 Sunburst (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
+    t2iId: 'apimart/gpt-image-2.6-sunburst', i2iId: 'apimart/gpt-image-2.6-sunburst',
+    prices: [{ resolution: '1K', cost: 0.104 }, { resolution: '2K', cost: 0.40 }, { resolution: '4K', cost: 0.80 }],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
+    refTags: { image: 'Image %d', skipTagValidation: true } },
   { name: 'Seedream 4.5 (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/seedream-4.5', i2iId: 'apimart/seedream-4.5',
     prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.05 }],
@@ -584,7 +598,8 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '480p', cost: 0.012 }, { resolution: '720p', cost: 0.0225 }, { resolution: '1080p', cost: 0.04 }],
     durationMax: 30, resolutions: ['480p', '720p', '1080p'], supportsVideoRef: true },
   // Grok Imagine Video 1.5 Preview (KIE): needs one image or a first frame (optional last frame), 1–15 s.
-  // KIE's third rate (8 credits/s) is labelled "720p" on its page; taken here as 1080p.
+  // With a first frame, attached images after the first become mid-video keyframes (up to 4, evenly
+  // spaced). 1080p = 8 credits/s (confirmed by KIE on 2026-11-10).
   { name: 'Grok Imagine Video 1.5', category: 'Grok', unit: 's',
     t2vId: 'grok-imagine-video-1-5-preview', i2vId: 'grok-imagine-video-1-5-preview', fflfId: 'grok-imagine-video-1-5-preview',
     prices: [{ resolution: '480p', cost: 0.012 }, { resolution: '720p', cost: 0.0225 }, { resolution: '1080p', cost: 0.04 }],
@@ -707,6 +722,15 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '360p', cost: 0.315 }, { resolution: '720p', cost: 0.315 }, { resolution: '1080p', cost: 0.315 }, { resolution: '4k', cost: 0.735 }],
     durationOptions: ['4', '6', '8', '10'], resolutions: ['360p', '720p', '1080p', '4k'],
     supportsVideoRef: true },
+  // Gemini Omni 1.2 Flash (KIE): per second. Text/references or FF 3–15 s, FF + LF 3–10 s; a video
+  // switches to editing (≤ 15 s, billed for its length, see resolveVideoDuration). Up to 6 reference
+  // images (5 with a video); frames exclude references and video. Audio always generated.
+  { name: 'Gemini Omni 1.2 Flash', category: 'Google', unit: 's',
+    t2vId: 'google/gemini-omni-flash-1-2', i2vId: 'google/gemini-omni-flash-1-2', fflfId: 'google/gemini-omni-flash-1-2',
+    prices: [{ resolution: '360p', cost: 0.02 }, { resolution: '720p', cost: 0.045 }, { resolution: '1080p', cost: 0.05 }, { resolution: '4k', cost: 0.11 }],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['360p', '720p', '1080p', '4k'],
+    aspectRatios: ['16:9', '9:16', 'auto'],
+    supportsVideoRef: true, maxVideoRefs: 1 },
   // Gemini Omni Video (KIE): no first/last frame (FF/LF images become references); images + video × 2
   // + Omni characters ≤ 7 slots; same per-video price table as 1.1 Flash (calcVideoCost already handles the id)
   { name: 'Gemini Omni Video', category: 'Google', unit: 'video',
@@ -719,6 +743,25 @@ export const VIDEO_MODELS: ModelPricing[] = [
     t2vId: 'pixverse-v6/text-to-video', i2vId: 'pixverse-v6/image-to-video', fflfId: 'pixverse-v6/image-to-video', refId: 'pixverse-v6/reference-to-video',
     prices: PIXVERSE_T2V_PRICES,
     durationMax: 15, resolutions: ['360p', '540p', '720p', '1080p'] },
+  // PixVerse V6 Max (KIE): text-to-video, or one image (FF or attached) → image-to-video, which keeps
+  // the image's aspect ratio. 1–15 s, optional audio ("-audio" rates). No last frame or references.
+  { name: 'PixVerse V6 Max', category: 'PixVerse', unit: 's',
+    t2vId: 'pixverse-v6-max/text-to-video', i2vId: 'pixverse-v6-max/image-to-video', fflfId: 'pixverse-v6-max/image-to-video',
+    prices: [
+      { resolution: '360p', cost: 0.024 }, { resolution: '360p-audio', cost: 0.036 },
+      { resolution: '540p', cost: 0.036 }, { resolution: '540p-audio', cost: 0.044 },
+      { resolution: '720p', cost: 0.044 }, { resolution: '720p-audio', cost: 0.06 },
+      { resolution: '1080p', cost: 0.088 }, { resolution: '1080p-audio', cost: 0.112 },
+    ],
+    durationMax: 15, durationOptions: secondsRange(1, 15), resolutions: ['360p', '540p', '720p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'] },
+  // KIE Video Upscale: fits one source video (≤ 50 MB, ≤ 60 s) into a 1080P / 2K / 4K box without
+  // cropping; length, fps and audio kept. Billed for the clip's length at the tier rate.
+  { name: 'KIE Video Upscale', category: 'KIE', unit: 's',
+    t2vId: 'video/upscale', i2vId: 'video/upscale',
+    prices: [{ resolution: '1080P', cost: 0.0075 }, { resolution: '2K', cost: 0.015 }, { resolution: '4K', cost: 0.03 }],
+    resolutions: ['1080P', '2K', '4K'], durationFromInputVideo: true,
+    supportsVideoRef: true, maxVideoRefs: 1 },
   { name: 'OmniHuman 1.5', category: 'OmniHuman', unit: 's', t2vId: 'omnihuman-1-5',
     prices: [{ resolution: '1080', cost: 0.135 }],
     durationMax: 15, durationOptions: ['4', '5', '6', '8', '10', '12', '15'], resolutions: ['1080', '720'],
@@ -1794,6 +1837,10 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
   if (pVideo2Variant(model.t2vId) === 'p-video-2' && audio > 0) return audio
   if (model.t2vId === 'pruna/p-video-2-pro-avatar') {
     return audio > 0 ? audio : Math.max(1, Math.round(((ctx.wordCount || 0) / 2.5) * 10) / 10)
+  }
+  // Gemini Omni 1.2 Flash (KIE) editing bills the input video's length (≤ 15 s), not a duration
+  if (model.t2vId === 'google/gemini-omni-flash-1-2' && (ctx.inputVideoSeconds || 0) > 0) {
+    return Math.min(15, Math.ceil(ctx.inputVideoSeconds || 0))
   }
   if (model.provider === 'replicate') {
     if (model.t2vId === 'prunaai/p-video-avatar' || model.t2vId === 'prunaai/p-video-2-pro-avatar') {

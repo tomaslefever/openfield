@@ -12,16 +12,17 @@ export const IMAGE_MODELS = [
   { id: 'gpt-image-2-5-sunburst-image-to-image', name: 'GPT Image 2.5 Sunburst I2I', cost: 0.03, unit: 'img', category: 'OpenAI',
     prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
   // GPT Image 2.6 Flare / Sunburst bill by tokens on KIE (image output $27 per 1M tokens, image
-  // input $7.20, text input $4.50); per-image prices are estimates carried over from GPT Image 2.5.
+  // input $7.20, text input $4.50). KIE has no quality field; per-image prices are estimated at
+  // high quality (OpenAI token counts × 0.9) until a real run confirms them.
   // Economy is a flat 5 credits ($0.025) per 1K image, 1K only.
-  { id: 'gpt-image-2-6/flare-text-to-image', name: 'GPT Image 2.6 Flare', cost: 0.03, unit: 'img', category: 'OpenAI',
-    prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
-  { id: 'gpt-image-2-6/flare-image-to-image', name: 'GPT Image 2.6 Flare I2I', cost: 0.03, unit: 'img', category: 'OpenAI',
-    prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
-  { id: 'gpt-image-2-6/sunburst-text-to-image', name: 'GPT Image 2.6 Sunburst', cost: 0.03, unit: 'img', category: 'OpenAI',
-    prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
-  { id: 'gpt-image-2-6/sunburst-image-to-image', name: 'GPT Image 2.6 Sunburst I2I', cost: 0.03, unit: 'img', category: 'OpenAI',
-    prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
+  { id: 'gpt-image-2-6/flare-text-to-image', name: 'GPT Image 2.6 Flare', cost: 0.117, unit: 'img', category: 'OpenAI',
+    prices: { '1K': 0.117, '2K': 0.45, '4K': 0.90 } },
+  { id: 'gpt-image-2-6/flare-image-to-image', name: 'GPT Image 2.6 Flare I2I', cost: 0.117, unit: 'img', category: 'OpenAI',
+    prices: { '1K': 0.117, '2K': 0.45, '4K': 0.90 } },
+  { id: 'gpt-image-2-6/sunburst-text-to-image', name: 'GPT Image 2.6 Sunburst', cost: 0.117, unit: 'img', category: 'OpenAI',
+    prices: { '1K': 0.117, '2K': 0.45, '4K': 0.90 } },
+  { id: 'gpt-image-2-6/sunburst-image-to-image', name: 'GPT Image 2.6 Sunburst I2I', cost: 0.117, unit: 'img', category: 'OpenAI',
+    prices: { '1K': 0.117, '2K': 0.45, '4K': 0.90 } },
   { id: 'gpt-image-2-6/economy-text-to-image', name: 'GPT Image 2.6 Economy', cost: 0.025, unit: 'img', category: 'OpenAI' },
   { id: 'gpt-image-2-6/economy-image-to-image', name: 'GPT Image 2.6 Economy I2I', cost: 0.025, unit: 'img', category: 'OpenAI' },
   // FLUX 3 Klein: 1.6 / 2.5 / 6.5 credits per 1K / 2K / 4K image; edit takes up to 10 refs at no extra cost
@@ -78,6 +79,9 @@ export const VIDEO_MODELS = [
   { id: 'grok-imagine/image-to-video', name: 'Grok Imagine', cost: 0.012, unit: 's', category: 'Grok' },
   { id: 'grok-imagine/extend', name: 'Grok Imagine', cost: 0.012, unit: 's', category: 'Grok' },
   { id: 'grok-imagine/upscale', name: 'Grok Upscale', cost: 0, unit: 'video', category: 'Grok' },
+  // KIE Video Upscale: 1.5 / 3 / 6 credits per second of the clip (exact length) at 1080P / 2K / 4K
+  { id: 'video/upscale', name: 'KIE Video Upscale', cost: 0.015, unit: 's', category: 'KIE',
+    prices: { '1080P': 0.0075, '2K': 0.015, '4K': 0.03 } },
   // Grok Imagine Video 1.5 Preview: 2.4 / 4.5 credits/s at 480p / 720p. KIE lists a third rate,
   // 8 credits/s, also labelled "720p"; taken here as the 1080p rate.
   { id: 'grok-imagine-video-1-5-preview', name: 'Grok Imagine Video 1.5', cost: 0.012, unit: 's', category: 'Grok',
@@ -108,6 +112,14 @@ export const VIDEO_MODELS = [
   { id: 'pixverse-v6/image-to-video', name: 'PixVerse V6', cost: 0.020, unit: 's', category: 'PixVerse' },
   { id: 'pixverse-v6/reference-to-video', name: 'PixVerse V6', cost: 0.0225, unit: 's', category: 'PixVerse' },
   { id: 'pixverse-v6/transition', name: 'PixVerse V6 Transition', cost: 0.020, unit: 's', category: 'PixVerse' },
+  // PixVerse V6 Max: credits/s without / with audio — 360p 4.8 / 7.2, 540p 7.2 / 8.8, 720p 8.8 / 12, 1080p 17.6 / 22.4
+  ...['pixverse-v6-max/text-to-video', 'pixverse-v6-max/image-to-video'].map(id => ({
+    id, name: 'PixVerse V6 Max', cost: 0.044, unit: 's', category: 'PixVerse',
+    prices: {
+      '360p': 0.024, '360p-audio': 0.036, '540p': 0.036, '540p-audio': 0.044,
+      '720p': 0.044, '720p-audio': 0.06, '1080p': 0.088, '1080p-audio': 0.112,
+    },
+  })),
   { id: 'omnihuman-1-5', name: 'OmniHuman 1.5', cost: 0.135, unit: 's', category: 'OmniHuman' },
   // OmniHuman 2.0: 14 credits/s, 720p, billed on the output length (= the driving audio, 4–300 s)
   { id: 'omnihuman-2-0', name: 'OmniHuman 2.0', cost: 0.07, unit: 's', category: 'OmniHuman' },
@@ -115,6 +127,10 @@ export const VIDEO_MODELS = [
   // Gemini Omni Video: same per-video table as 1.1 Flash (720p/1080p 63–126 credits by duration,
   // 4K 147–210; with a video input 168 / 252), see getEstimatedCost
   { id: 'gemini-omni-video', name: 'Gemini Omni Video', cost: 0.42, unit: 'video', category: 'Google' },
+  // Gemini Omni 1.2 Flash: 4 / 9 / 10 / 22 credits/s at 360p / 720p / 1080p / 4K; video editing
+  // bills the input video's length at the same rates
+  { id: 'google/gemini-omni-flash-1-2', name: 'Gemini Omni 1.2 Flash', cost: 0.045, unit: 's', category: 'Google',
+    prices: { '360P': 0.02, '720P': 0.045, '1080P': 0.05, '4K': 0.11 } },
   // Vidu Q4 Preview: 7.2 / 15.2 / 19.2 / 30.4 / 62.4 credits/s at 540p / 720p / 1080p / 2K / 4K
   { id: 'vidu-q4/image-to-video', name: 'Vidu Q4', cost: 0.076, unit: 's', category: 'Vidu',
     prices: { '540p': 0.036, '720p': 0.076, '1080p': 0.096, '2k': 0.152, '4k': 0.312, '540P': 0.036, '720P': 0.076, '1080P': 0.096, '2K': 0.152, '4K': 0.312 } },
@@ -164,13 +180,17 @@ export function getEstimatedCost(modelId: string, options?: CostEstimateOptions 
       rate = model.prices[opts.resolution]
     }
   }
-  if (model.unit === 's' && opts.duration != null) {
+  // Billed for the source video's length: upscaling, and Gemini Omni 1.2 Flash editing
+  const billsInputVideo = (modelId === 'video/upscale' || modelId === 'google/gemini-omni-flash-1-2') && (opts.inputVideoSeconds || 0) > 0
+  if (model.unit === 's' && (opts.duration != null || billsInputVideo)) {
     const inputSeconds = model.chargesVideoInput ? (opts.inputVideoSeconds || 0) : 0
-    let total = rate * (opts.duration + inputSeconds)
+    const outputSeconds = billsInputVideo ? Math.min(modelId === 'video/upscale' ? 60 : 15, opts.inputVideoSeconds || 0) : (opts.duration || 0)
+    let total = rate * (outputSeconds + inputSeconds)
     if (model.imageCost && opts.imageCount) {
       total += Math.max(0, opts.imageCount - (model.freeImages ?? 0)) * model.imageCost
     }
     return total
   }
-  return model.cost || 0
+  // Per image / per video: the resolution's rate when the model prices by resolution
+  return rate
 }

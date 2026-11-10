@@ -118,6 +118,7 @@ export type ApimartRequestBuilder =
   | 'minimax-h3-max'
   | 'flux-3'
   | 'nano-banana-2.1'
+  | 'gpt-image-2.6'
   | 'flowmusic'
 
 export interface ApimartModelDef {
