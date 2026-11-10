@@ -203,6 +203,94 @@ export async function synthesizeSpeech(input: { text: string; voiceId: string; l
   }
 }
 
+export const VOICE_DESIGN_MIN_DESCRIPTION = 20
+export const VOICE_DESIGN_MIN_TEXT = 100
+export const VOICE_DESIGN_MAX_TEXT = 1000
+
+export interface VoiceDesignPreview {
+  generatedVoiceId: string
+  assetId: string
+  durationSeconds: number | null
+}
+
+async function elevenJson<T>(url: string, body: any, timeoutMs: number): Promise<T> {
+  const res = await fetch(`${BASE}${url}`, {
+    method: 'POST',
+    headers: { 'xi-api-key': apiKey(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!res.ok) {
+    let detail = `ElevenLabs (${res.status})`
+    try {
+      const j: any = await res.json()
+      const d = j?.detail
+      if (d) detail = `ElevenLabs: ${typeof d === 'string' ? d : d.message || JSON.stringify(d)}`
+    } catch {}
+    if (res.status === 401) detail = 'ElevenLabs rejected the API key'
+    throw new Error(detail)
+  }
+  return res.json() as Promise<T>
+}
+
+/**
+ * Voice Design for agents: a description becomes a few preview voices, each stored in the library
+ * like the Voice Studio does (ipc/elevenlabs.ts `elevenlabs:designVoice`) so the user can hear them.
+ */
+export async function designVoice(input: { description: string; text?: string; modelId?: string; loudness?: number; guidanceScale?: number; seed?: number }): Promise<{ text: string; modelId: string; previews: VoiceDesignPreview[] }> {
+  const started = Date.now()
+  const modelId = input.modelId || 'eleven_ttv_v3'
+  const text = (input.text || '').trim()
+  const result = await elevenJson<{ previews: Array<{ generated_voice_id: string; audio_base_64: string; duration_secs?: number }>; text: string }>(
+    '/v1/text-to-voice/design',
+    {
+      voice_description: input.description,
+      model_id: modelId,
+      ...(text ? { text } : { auto_generate_text: true }),
+      ...(input.loudness !== undefined ? { loudness: input.loudness } : {}),
+      ...(input.guidanceScale !== undefined ? { guidance_scale: input.guidanceScale } : {}),
+      ...(input.seed !== undefined ? { seed: Math.round(input.seed) } : {}),
+    },
+    180_000,
+  )
+  const elapsedMs = Date.now() - started
+  const db = getRawDb()
+  const previews: VoiceDesignPreview[] = []
+  for (const [i, p] of (result.previews || []).entries()) {
+    const tmp = path.join(os.tmpdir(), `openfield-voice-design-${crypto.randomUUID()}.mp3`)
+    await fs.writeFile(tmp, Buffer.from(p.audio_base_64, 'base64'))
+    try {
+      const asset = await getAssetManager().importFile(tmp, 'audio')
+      const duration = p.duration_secs && p.duration_secs > 0 ? Math.round(p.duration_secs * 1000) / 1000 : null
+      db.prepare(
+        `UPDATE assets SET prompt = ?, model_used = ?, parameters = ?, provider = 'elevenlabs', credits_used = 0, file_name = ?${duration ? ', duration = ?' : ''} WHERE id = ?`,
+      ).run(
+        result.text || text,
+        `elevenlabs-design:${p.generated_voice_id}`,
+        JSON.stringify({ engine: 'elevenlabs', mode: 'voiceDesign', model: modelId, description: input.description, generatedVoiceId: p.generated_voice_id, preview: i + 1, source: 'mcp', generationTimeMs: elapsedMs }),
+        `voice-design-${i + 1}.mp3`,
+        ...(duration ? [duration] : []),
+        asset.id,
+      )
+      previews.push({ generatedVoiceId: p.generated_voice_id, assetId: asset.id, durationSeconds: duration })
+    } finally {
+      fs.unlink(tmp).catch(() => {})
+    }
+  }
+  db.saveSync?.()
+  return { text: result.text || text, modelId, previews }
+}
+
+/** Saves a chosen preview as a permanent voice in the ElevenLabs account (same as `elevenlabs:createDesignedVoice`) */
+export async function saveDesignedVoice(input: { name: string; description: string; generatedVoiceId: string }): Promise<{ voiceId: string; name: string }> {
+  const voice = await elevenJson<{ voice_id: string; name?: string }>(
+    '/v1/text-to-voice',
+    { voice_name: input.name, voice_description: input.description, generated_voice_id: input.generatedVoiceId },
+    60_000,
+  )
+  return { voiceId: voice.voice_id, name: voice.name || input.name }
+}
+
 /** Same per-second estimate the app shows for ElevenLabs Music (lib/models.ts AUDIO_MODELS) */
 export const USD_PER_MUSIC_SECOND = 0.004
 
