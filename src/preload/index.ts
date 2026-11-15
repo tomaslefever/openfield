@@ -108,6 +108,8 @@ const electronAPI = {
     account: () => ipcRenderer.invoke('elevenlabs:account'),
     designVoice: (params: any) => ipcRenderer.invoke('elevenlabs:designVoice', params),
     createDesignedVoice: (params: any) => ipcRenderer.invoke('elevenlabs:createDesignedVoice', params),
+    customVoices: () => ipcRenderer.invoke('elevenlabs:customVoices'),
+    deleteVoice: (voiceId: string) => ipcRenderer.invoke('elevenlabs:deleteVoice', voiceId),
   },
   voiceClone: {
     info: () => ipcRenderer.invoke('voiceClone:info'),

@@ -56,7 +56,11 @@ async function request<T>(endpoint: string, options: RequestInit = {}, apiKey?: 
       let detail = `ElevenLabs API Error (${response.status})`
       try {
         const body = await response.json()
-        if (body?.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
+        const d = body?.detail
+        if (d) {
+          // Structured errors ({ message, status }) keep the status code so the renderer can react to it
+          detail = typeof d === 'string' ? d : d.message ? `${d.message}${d.status ? ` [${d.status}]` : ''}` : JSON.stringify(d)
+        }
       } catch { /* non-JSON error body */ }
       if (response.status === 401) detail = 'Unauthorized - invalid ElevenLabs API key'
       if (response.status === 422) detail = 'Validation error: check the voice and text'
@@ -617,6 +621,23 @@ export function registerElevenLabsHandlers({ handle }: IpcContext) {
       apiKey,
     )
     return { voiceId: voice.voice_id, name: voice.name || name }
+  })
+
+  // Voices that take a custom-voice slot (designed, cloned, added from the library); premade ones don't
+  handle('elevenlabs:customVoices', async () => {
+    const data = await request<{ voices: Array<{ voice_id: string; name?: string; category?: string; created_at_unix?: number }> }>(
+      '/v2/voices?voice_type=non-default&page_size=100',
+    )
+    return (data.voices || [])
+      .filter((v) => v.voice_id && v.category !== 'premade')
+      .map((v) => ({ id: v.voice_id, name: v.name || v.voice_id, category: v.category || '', createdAt: v.created_at_unix || 0 }))
+  })
+
+  handle('elevenlabs:deleteVoice', async (_e, voiceId: string) => {
+    const id = String(voiceId || '').trim()
+    if (!id) throw new Error('Falta el voice ID')
+    await request(`/v1/voices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    return { ok: true }
   })
 
   handle('elevenlabs:account', async () => {
