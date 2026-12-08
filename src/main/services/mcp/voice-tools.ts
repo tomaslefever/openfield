@@ -9,9 +9,14 @@ import {
   VIDEO_TO_MUSIC_MAX_TAGS,
   VIDEO_TO_MUSIC_MAX_VIDEOS,
   VOICE_DEFAULTS,
+  VOICE_DESIGN_MAX_TEXT,
+  VOICE_DESIGN_MIN_DESCRIPTION,
+  VOICE_DESIGN_MIN_TEXT,
   composeMusic,
   creditsPerChar,
+  designVoice,
   hasElevenLabsKey,
+  saveDesignedVoice,
   lastVoiceSettings,
   listVoices,
   probeVideoInputs,
@@ -159,6 +164,75 @@ export function getVoiceTools(): McpTool[] {
           results,
           next: 'Place them with timeline_add_clips (asset_id per line); timeline_autoducking ducks the music under them.',
         }
+      },
+    },
+    {
+      name: 'voice_design',
+      title: 'Design a voice from a description (ElevenLabs Voice Design)',
+      description: `Create a new voice from a text description with ElevenLabs Voice Design, like Voice Studio → Diseñar voz. Returns a few preview takes, each saved in the library as an audio asset the user can listen to (model_used = elevenlabs-design:<generated_voice_id>). Describe age, gender, accent, timbre, pace and character (at least ${VOICE_DESIGN_MIN_DESCRIPTION} characters); text is what the previews say (${VOICE_DESIGN_MIN_TEXT}–${VOICE_DESIGN_MAX_TEXT} characters, in the language the voice will speak), auto-written when omitted. A preview is not usable yet: let the user pick one, then save it with voice_design_save to get a voice_id for voice_generate. Spends the user's ElevenLabs credits.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          description: { type: 'string', description: 'The voice: age, gender, accent, timbre, pace, character' },
+          text: { type: 'string', description: `Sample the previews speak, ${VOICE_DESIGN_MIN_TEXT}–${VOICE_DESIGN_MAX_TEXT} characters. Default: auto-generated` },
+          model: { type: 'string', description: 'Voice design model id (default eleven_ttv_v3)' },
+          guidance_scale: { type: 'number', minimum: 0, description: 'How closely to follow the description (higher = closer, may sound less natural)' },
+          loudness: { type: 'number', description: '-1..1, 0 ≈ -24 LUFS' },
+          seed: { type: 'number', minimum: 0 },
+        },
+        required: ['description'],
+        additionalProperties: false,
+      },
+      annotations: GENERATE,
+      handler: async (args) => {
+        const description = str(args.description).trim()
+        if (description.length < VOICE_DESIGN_MIN_DESCRIPTION) throw new ToolInputError(`description needs at least ${VOICE_DESIGN_MIN_DESCRIPTION} characters`)
+        const text = optStr(args.text)?.trim()
+        if (text && (text.length < VOICE_DESIGN_MIN_TEXT || text.length > VOICE_DESIGN_MAX_TEXT)) {
+          throw new ToolInputError(`text must be between ${VOICE_DESIGN_MIN_TEXT} and ${VOICE_DESIGN_MAX_TEXT} characters (it has ${text.length})`)
+        }
+        requireKey()
+        const r = await designVoice({
+          description,
+          text,
+          modelId: optStr(args.model),
+          guidanceScale: args.guidance_scale !== undefined ? num(args.guidance_scale, NaN) : undefined,
+          loudness: args.loudness !== undefined ? unit(args.loudness, 'loudness', -1, 1) : undefined,
+          seed: args.seed !== undefined ? num(args.seed, 0) : undefined,
+        })
+        try { notifyAssetsChanged() } catch {}
+        return {
+          ...r,
+          description,
+          next: 'Let the user listen to the preview assets and pick one, then call voice_design_save with its generatedVoiceId.',
+        }
+      },
+    },
+    {
+      name: 'voice_design_save',
+      title: 'Save a designed voice (ElevenLabs)',
+      description: 'Save one voice_design preview as a permanent voice in the user\'s ElevenLabs account (it takes one of the account\'s voice slots) and return its voice_id for voice_generate. Previews expire, so save soon after designing.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          generated_voice_id: { type: 'string', description: 'generatedVoiceId of the chosen voice_design preview' },
+          name: { type: 'string', description: 'Name of the voice in the account' },
+          description: { type: 'string', description: 'The description used in voice_design' },
+        },
+        required: ['generated_voice_id', 'name', 'description'],
+        additionalProperties: false,
+      },
+      annotations: GENERATE,
+      handler: async (args) => {
+        const name = str(args.name).trim()
+        if (!name) throw new ToolInputError('name is empty')
+        const generatedVoiceId = str(args.generated_voice_id).trim()
+        if (!generatedVoiceId) throw new ToolInputError('generated_voice_id is empty')
+        const description = str(args.description).trim()
+        if (description.length < VOICE_DESIGN_MIN_DESCRIPTION) throw new ToolInputError(`description needs at least ${VOICE_DESIGN_MIN_DESCRIPTION} characters`)
+        requireKey()
+        const r = await saveDesignedVoice({ name, description, generatedVoiceId })
+        return { ...r, next: 'Use voiceId as voice_id in voice_generate.' }
       },
     },
     {

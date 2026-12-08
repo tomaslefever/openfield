@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { AudioLines, FolderOpen, Loader, Mic, Plus, RefreshCw, Sparkles, Trash2, Upload, Wand2, X } from 'lucide-react'
+import { AudioLines, FolderOpen, Loader, Mic, MonitorSpeaker, Plus, RefreshCw, Sparkles, Trash2, Upload, Wand2, X } from 'lucide-react'
 import { AudioLibraryPicker } from './AudioLibraryPicker'
 import { RecorderModal } from './RecorderModal'
 import { AudioTrimEditor } from './AudioTrimEditor'
@@ -11,6 +11,13 @@ import { audioBufferToBase64, decodeBase64Audio, sliceAudioBuffer } from '../../
 interface ClonedVoice {
   id: string
   name: string
+  engine?: string
+  engineLabel?: string
+  providerLabel?: string
+  usdPer1kChars?: number
+  canReclone?: boolean
+  /** Seed TTS 3.0: reads [audio tags] in the text and takes style instructions */
+  audioTags?: boolean
   language: string
   referenceText: string
   referenceSeconds: number | null
@@ -18,10 +25,46 @@ interface ClonedVoice {
   createdAt: number
 }
 
+/** A model that can clone voices (main: voice-clone-service listCloneEngines) */
+interface CloneEngine {
+  id: string
+  label: string
+  providerLabel: string
+  cloneUsd: number
+  usdPer1kChars: number
+  priceLabel: string
+  needsTranscript: boolean
+  maxSeconds: number
+  minSeconds?: number
+  /** Length that clones best, e.g. "5–20 s" */
+  idealLength?: string
+  audioTags?: boolean
+  note: string
+  available: boolean
+  reason?: string
+}
+
+const BYTEPLUS_ENGINE = 'byteplus-seedtts3'
+/**
+ * Seed TTS 3.0 audio tags (BytePlus docs, 82 in all): emotion and delivery go before the words they
+ * colour, sounds go where they happen. They are English and count as characters.
+ */
+const AUDIO_TAGS: { group: string; tags: string[] }[] = [
+  { group: 'Emoción', tags: ['[happy]', '[excited]', '[sad]', '[angry]', '[nervous]', '[sarcastic]', '[crying]'] },
+  { group: 'Forma de hablar', tags: ['[whispering]', '[shouting]', '[slow]', '[fast]', '[tired]', '[low pitch]', '[stammering]'] },
+  { group: 'Sonidos', tags: ['[laughs]', '[sighs]', '[gasps]', '[clears throat]', '[coughs]', '[inhales deeply]'] },
+]
+
 interface RefAudio { base64: string; mime: string; fileName: string; duration?: number }
 
 const MAX_REFERENCE_SECONDS = 30
 const MIN_CHARS_PER_SECOND = 7
+/** Shown until voiceClone:info answers (it checks balances and plans over the network) */
+const FALLBACK_ENGINE: CloneEngine = {
+  id: 'fal-qwen3', label: 'Qwen3-TTS 1.7B', providerLabel: 'fal.ai', cloneUsd: 0.001, usdPer1kChars: 0.09,
+  priceLabel: 'clonar < $0.01 · $0.09 / 1.000 car.', needsTranscript: true, maxSeconds: MAX_REFERENCE_SECONDS, minSeconds: 0,
+  idealLength: '5–20 s', note: '', available: true,
+}
 const DEFAULT_LANGUAGES =['Auto', 'Spanish', 'English', 'Portuguese', 'French', 'German', 'Italian', 'Japanese', 'Korean', 'Chinese', 'Russian']
 const LANGUAGE_LABELS: Record<string, string> = {
   Auto: 'Automático', Spanish: 'Español', English: 'Inglés', Portuguese: 'Portugués', French: 'Francés', German: 'Alemán',
@@ -47,13 +90,17 @@ function readFile(file: File): Promise<RefAudio> {
 }
 
 /**
- * Voice cloning with Qwen3-TTS 1.7B on fal.ai: clone a voice from a short clip and its transcript,
- * then speak any text with it. Lines land in the library as voices, like ElevenLabs ones.
+ * Voice cloning: clone a voice from a short clip (and its transcript, for Qwen3-TTS) with one of the
+ * models the configured providers offer (fal Qwen3-TTS, Replicate Qwen3-TTS, ElevenLabs instant
+ * cloning, BytePlus Seed TTS 3.0), then speak any text with it. Lines land in the library as voices,
+ * like ElevenLabs ones. Seed TTS voices also take [audio tags] in the text and a style instruction.
  */
 export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any[]; onGenerated?: () => void }) {
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [languages, setLanguages] = useState<string[]>(DEFAULT_LANGUAGES)
   const [usdPer1k, setUsdPer1k] = useState(0.09)
+  const [engines, setEngines] = useState<CloneEngine[]>([])
+  const [engineId, setEngineId] = useState<string>('')
   const [voices, setVoices] = useState<ClonedVoice[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [creating, setCreating] = useState(false)
@@ -70,35 +117,52 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
   /** The trim the current transcript was made for, to flag it when the selection changes */
   const [transcribedTrim, setTranscribedTrim] = useState<string>('')
   const [transcribing, setTranscribing] = useState(false)
+  /** BytePlus: a voice id bought in its console (S_…), instead of a new $2 post-paid voice */
+  const [speakerSlot, setSpeakerSlot] = useState('')
   const [cloning, setCloning] = useState(false)
   const [showPicker, setShowPicker] = useState(false)
-  const [showRecorder, setShowRecorder] = useState(false)
+  /** Which recorder is open: the microphone or what is playing through the speakers */
+  const [recorder, setRecorder] = useState<'mic' | 'system' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Generation
   const [text, setText] = useState('')
+  const textRef = useRef<HTMLTextAreaElement>(null)
   const [genLanguage, setGenLanguage] = useState('')
+  /** Seed TTS 3.0: overall style of the line (voice_settings.instructions) */
+  const [instructions, setInstructions] = useState('')
   const [generating, setGenerating] = useState(false)
   const [referenceSrc, setReferenceSrc] = useState<string>('')
 
   const load = useCallback(async () => {
-    try {
-      const [info, list] = await Promise.all([api()?.info(), api()?.list()])
+    // The voice list is local and instant; the models' availability checks balances and plans online
+    const loadInfo = (async () => {
+      const info = await api()?.info()
       setConfigured(!!info?.configured)
       if (Array.isArray(info?.languages) && info.languages.length) setLanguages(info.languages)
       if (info?.usdPer1kChars) setUsdPer1k(info.usdPer1kChars)
+      const es: CloneEngine[] = Array.isArray(info?.engines) ? info.engines : []
+      setEngines(es)
+      // Keep the user's pick while it still works; otherwise the first model that can clone now
+      setEngineId((cur) => (es.some((e) => e.id === cur && e.available) ? cur : es.find((e) => e.available)?.id || es[0]?.id || ''))
+    })()
+    const loadList = (async () => {
+      const list = await api()?.list()
       const vs: ClonedVoice[] = Array.isArray(list) ? list : []
       setVoices(vs)
       setSelectedId((cur) => (cur && vs.some((v) => v.id === cur) ? cur : vs[0]?.id || ''))
       if (vs.length === 0) setCreating(true)
-    } catch (err) {
-      toast.error(errMsg(err))
-    }
+    })()
+    const results = await Promise.allSettled([loadInfo, loadList])
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failed) toast.error(errMsg(failed.reason))
   }, [])
 
   useEffect(() => { load() }, [load])
 
   const selected = voices.find((v) => v.id === selectedId) || null
+  const engine = engines.find((e) => e.id === engineId) || engines[0] || FALLBACK_ENGINE
+  const maxSeconds = engine.maxSeconds || MAX_REFERENCE_SECONDS
 
   useEffect(() => {
     setReferenceSrc('')
@@ -120,6 +184,7 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
     setName('')
     setRefAudio(null)
     setRefText('')
+    setSpeakerSlot('')
   }
 
   const setReference = (audio: RefAudio | null) => {
@@ -197,11 +262,18 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
 
   const clone = async () => {
     const audio = effectiveReference()
-    if (!audio || !name.trim() || !refText.trim()) return
+    if (!audio || !name.trim() || (engine.needsTranscript && !refText.trim())) return
     setCloning(true)
     try {
-      const voice: ClonedVoice = await api()?.create({ ...audio, name: name.trim(), referenceText: refText.trim(), language })
-      toast.success(`Voz “${voice.name}” clonada`)
+      const voice: ClonedVoice = await api()?.create({
+        ...audio,
+        name: name.trim(),
+        referenceText: refText.trim(),
+        language,
+        engine: engine.id,
+        ...(engine.id === BYTEPLUS_ENGINE && speakerSlot.trim() ? { speakerSlot: speakerSlot.trim() } : {}),
+      })
+      toast.success(`Voz “${voice.name}” clonada con ${engine.label} (${engine.providerLabel})`)
       resetForm()
       setCreating(false)
       await load()
@@ -214,7 +286,10 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
   }
 
   const remove = async (voice: ClonedVoice) => {
-    if (!window.confirm(`¿Borrar la voz “${voice.name}”? Los audios ya generados se quedan en la biblioteca.`)) return
+    const remote = voice.engine === 'elevenlabs-ivc' ? ' También se borra de tu cuenta de ElevenLabs y libera su espacio de voz.'
+      : voice.engine === BYTEPLUS_ENGINE ? ' La voz sigue registrada en tu cuenta de BytePlus (se gestiona en su consola).'
+      : ''
+    if (!window.confirm(`¿Borrar la voz “${voice.name}”? Los audios ya generados se quedan en la biblioteca.${remote}`)) return
     try {
       await api()?.delete(voice.id)
       await load()
@@ -237,7 +312,12 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
     if (!selected || !text.trim()) return
     setGenerating(true)
     try {
-      await api()?.generate({ voiceId: selected.id, text: text.trim(), language: genLanguage || undefined })
+      await api()?.generate({
+        voiceId: selected.id,
+        text: text.trim(),
+        language: genLanguage || undefined,
+        ...(selected.audioTags && instructions.trim() ? { instructions: instructions.trim() } : {}),
+      })
       onGenerated?.()
     } catch (err) {
       toast.error(`No se pudo generar: ${errMsg(err)}`)
@@ -246,34 +326,58 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
     }
   }
 
-  const cost = (text.trim().length / 1000) * usdPer1k
+  /** Puts an audio tag at the cursor (or over the selection) in the line's text */
+  const insertTag = (tag: string) => {
+    const el = textRef.current
+    const start = el?.selectionStart ?? text.length
+    const end = el?.selectionEnd ?? text.length
+    const before = text.slice(0, start)
+    const after = text.slice(end)
+    const insert = `${before && !/\s$/.test(before) ? ' ' : ''}${tag}${after && !/^\s/.test(after) ? ' ' : ''}`
+    const next = before + insert + after
+    setText(next)
+    requestAnimationFrame(() => {
+      const pos = before.length + insert.length
+      el?.focus()
+      el?.setSelectionRange(pos, pos)
+    })
+  }
+
+  const cost = (text.trim().length / 1000) * (selected?.usdPer1kChars ?? usdPer1k)
   // Same limits as the main process (voice-clone-service checkReference): a transcript that leaves
   // part of the clip out, or a long clip, makes Qwen3-TTS babble instead of speaking
   const refLen = refText.trim().replace(/\s+/g, ' ').length
   const secs = selectedSeconds
+  const idealLength = engine.idealLength || (engine.needsTranscript ? '5–20 s' : '30 s a 2 min')
+  const minSeconds = engine.minSeconds || 0
   const refWarning = !secs ? ''
-    : secs > MAX_REFERENCE_SECONDS ? `${isTrimmed ? 'La selección' : 'El audio'} dura ${secs.toFixed(1)} s: ${refBuffer ? 'arrastra los marcadores para quedarte con' : 'recórtalo a'} 5–20 s de voz limpia (máximo ${MAX_REFERENCE_SECONDS} s).`
-    : refLen > 0 && refLen / secs < MIN_CHARS_PER_SECOND ? `La transcripción parece incompleta para ${secs.toFixed(1)} s de audio: escribe todo lo que se dice o usa “Transcribir automáticamente”.`
+    : secs > maxSeconds ? `${isTrimmed ? 'La selección' : 'El audio'} dura ${secs.toFixed(1)} s: ${refBuffer ? 'arrastra los marcadores para quedarte con' : 'recórtalo a'} ${idealLength} de voz limpia (máximo ${maxSeconds} s).`
+    : minSeconds && secs < minSeconds ? `${isTrimmed ? 'La selección' : 'El audio'} dura ${secs.toFixed(1)} s: ${engine.label} necesita al menos ${minSeconds} s de voz (ideal ${idealLength}).`
+    : engine.needsTranscript && refLen > 0 && refLen / secs < MIN_CHARS_PER_SECOND ? `La transcripción parece incompleta para ${secs.toFixed(1)} s de audio: escribe todo lo que se dice o usa “Transcribir automáticamente”.`
     : ''
   const transcriptStale = !!refText.trim() && !!transcribedTrim && transcribedTrim !== trimKey
-  const canClone = !!refAudio && !!name.trim() && !!refText.trim() && !refWarning && !cloning && !transcribing
+  // Seed TTS registers the voice in the clip's language: "Automático" is not a language it takes
+  const needsLanguage = engine.id === BYTEPLUS_ENGINE && language === 'Auto'
+  const canClone = !!refAudio && !!name.trim() && (!engine.needsTranscript || !!refText.trim()) && engine.available && !refWarning && !needsLanguage && !cloning && !transcribing
 
   if (configured === false) {
     return (
       <div className="flex-1 flex items-center justify-center px-6">
-        <p className="text-meta text-ink-subtle">Configura tu clave de fal.ai en Providers para clonar voces.</p>
+        <p className="text-meta text-ink-subtle">Configura una API key de fal.ai, Replicate, ElevenLabs o BytePlus en Providers para clonar voces.</p>
       </div>
     )
   }
+
+  const shownEngine = !creating && selected ? `${selected.providerLabel || 'fal.ai'} · ${selected.engineLabel || 'Qwen3-TTS 1.7B'}` : `${engine.providerLabel} · ${engine.label}`
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="max-w-3xl mx-auto px-6 py-8 space-y-6">
         <div>
-          <p className="eyebrow">fal.ai · Qwen3-TTS 1.7B</p>
+          <p className="eyebrow">{shownEngine}</p>
           <h2 className="text-title-lg text-ink mt-1">Clonar voz</h2>
           <p className="text-meta text-ink-subtle mt-1">
-            Clona una voz con 5–15 segundos de audio limpio y su transcripción, y genera cualquier texto con ella.
+            Clona una voz con unos segundos de audio limpio y genera cualquier texto con ella.
             Usa solo voces propias o de personas que te hayan dado permiso.
           </p>
         </div>
@@ -299,6 +403,29 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
 
         {creating ? (
           <div className="space-y-5 p-5 rounded-xl border border-hairline">
+            <div>
+              <label htmlFor="vc-engine" className="eyebrow mb-2 block">Modelo de clonación</label>
+              <select id="vc-engine" value={engine.id} onChange={(e) => setEngineId(e.target.value)} className="input-field" disabled={engines.length === 0}>
+                {(engines.length ? engines : [FALLBACK_ENGINE]).map((e) => (
+                  <option key={e.id} value={e.id} disabled={!e.available}>
+                    {e.label} · {e.providerLabel} — {e.priceLabel}{e.available ? '' : ' (no disponible)'}
+                  </option>
+                ))}
+              </select>
+              {engines.length === 0 ? (
+                <p className="text-meta text-ink-subtle mt-2 flex items-center gap-1.5"><Loader size={12} className="animate-spin" /> Revisando qué proveedores pueden clonar…</p>
+              ) : !engine.available ? (
+                <p className="text-meta text-amber-400 mt-2">{engine.reason || 'Este modelo no está disponible ahora.'}</p>
+              ) : (
+                <p className="text-meta text-ink-subtle mt-2">{engine.note}</p>
+              )}
+              {engines.some((e) => !e.available) && engine.available && (
+                <p className="text-meta text-ink-subtle mt-1">
+                  No disponibles: {engines.filter((e) => !e.available).map((e) => `${e.label} (${e.providerLabel}): ${e.reason}`).join(' · ')}
+                </p>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
                 <label htmlFor="vc-name" className="eyebrow mb-2 block">Nombre</label>
@@ -309,8 +436,24 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
                 <select id="vc-lang" value={language} onChange={(e) => setLanguage(e.target.value)} className="input-field">
                   {languages.map((l) => <option key={l} value={l}>{LANGUAGE_LABELS[l] || l}</option>)}
                 </select>
+                {needsLanguage && <p className="text-meta text-amber-400 mt-2">Seed TTS necesita el idioma en que habla el audio.</p>}
               </div>
             </div>
+
+            {engine.id === BYTEPLUS_ENGINE && (
+              <div>
+                <label htmlFor="vc-slot" className="eyebrow mb-2 block">ID de voz de la consola de BytePlus (opcional)</label>
+                <input
+                  id="vc-slot"
+                  value={speakerSlot}
+                  onChange={(e) => setSpeakerSlot(e.target.value)}
+                  placeholder="S_… — vacío crea una voz nueva de pago por uso ($2 al generar la primera línea)"
+                  className="input-field font-mono"
+                  spellCheck={false}
+                />
+                <p className="text-meta text-ink-subtle mt-2">Usa un ID si compraste espacios de voz o tienes las voces de prueba en la consola; cada ID admite hasta 15 entrenamientos.</p>
+              </div>
+            )}
 
             <div>
               <p className="eyebrow mb-2">Audio de referencia</p>
@@ -335,7 +478,7 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
                         onChange={(s, e) => setRefTrim({ start: s, end: e })}
                         onApply={applyTrim}
                       />
-                      <p className="text-meta text-ink-subtle">Arrastra los marcadores para quedarte con 5–20 s de voz limpia, sin música ni ruido. Solo se clona la parte seleccionada.</p>
+                      <p className="text-meta text-ink-subtle">Arrastra los marcadores para quedarte con {idealLength} de voz limpia, sin música ni ruido. Solo se clona la parte seleccionada.</p>
                     </>
                   ) : (
                     <audio
@@ -355,7 +498,14 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
                   <span className="w-full text-center mb-1">Arrastra un audio aquí o</span>
                   <button onClick={() => fileRef.current?.click()} className="btn-secondary flex items-center gap-1.5"><Upload size={13} /> Subir archivo</button>
                   <button onClick={() => setShowPicker(true)} className="btn-secondary flex items-center gap-1.5"><FolderOpen size={13} /> Biblioteca</button>
-                  <button onClick={() => setShowRecorder(true)} className="btn-secondary flex items-center gap-1.5"><Mic size={13} /> Grabar</button>
+                  <button onClick={() => setRecorder('mic')} className="btn-secondary flex items-center gap-1.5"><Mic size={13} /> Grabar</button>
+                  <button
+                    onClick={() => setRecorder('system')}
+                    className="btn-secondary flex items-center gap-1.5"
+                    title="Graba lo que está sonando en el computador, por ejemplo un video de YouTube"
+                  >
+                    <MonitorSpeaker size={13} /> Grabar sistema
+                  </button>
                   <input ref={fileRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = '' }} />
                 </div>
               )}
@@ -363,7 +513,9 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
 
             <div>
               <div className="flex items-baseline justify-between mb-2">
-                <label htmlFor="vc-ref-text" className="eyebrow">Transcripción exacta del audio</label>
+                <label htmlFor="vc-ref-text" className="eyebrow">
+                  {engine.needsTranscript ? 'Transcripción exacta del audio' : 'Transcripción del audio (opcional)'}
+                </label>
                 <button onClick={transcribe} disabled={!refAudio || transcribing} className="text-meta text-accent-400 hover:text-accent-300 disabled:opacity-40 flex items-center gap-1">
                   {transcribing ? <Loader size={12} className="animate-spin" /> : <Wand2 size={12} />}
                   {transcribing ? 'Transcribiendo…' : 'Transcribir automáticamente'}
@@ -399,17 +551,20 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
                   <p className="text-meta text-ink-subtle">
                     {LANGUAGE_LABELS[selected.language] || selected.language}
                     {selected.referenceSeconds ? ` · referencia de ${selected.referenceSeconds.toFixed(1)} s` : ''}
+                    {` · ${selected.engineLabel || 'Qwen3-TTS 1.7B'} (${selected.providerLabel || 'fal.ai'})`}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button onClick={() => reclone(selected)} className="btn-secondary flex items-center gap-1.5" title="Volver a clonar desde la referencia guardada">
-                    <RefreshCw size={13} /> Reclonar
-                  </button>
+                  {selected.canReclone !== false && (
+                    <button onClick={() => reclone(selected)} className="btn-secondary flex items-center gap-1.5" title="Volver a clonar desde la referencia guardada">
+                      <RefreshCw size={13} /> Reclonar
+                    </button>
+                  )}
                   <button onClick={() => remove(selected)} className="btn-secondary" aria-label="Borrar voz" title="Borrar voz"><Trash2 size={13} /></button>
                 </div>
               </div>
               {referenceSrc && <audio controls src={referenceSrc} className="w-full h-9" />}
-              <p className="text-meta text-ink-subtle">“{selected.referenceText}”</p>
+              {selected.referenceText && <p className="text-meta text-ink-subtle">“{selected.referenceText}”</p>}
             </div>
 
             <div>
@@ -419,13 +574,50 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
               </div>
               <textarea
                 id="vc-text"
+                ref={textRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) generate() }}
-                placeholder={`Escribe lo que dirá ${selected.name}…`}
+                placeholder={selected.audioTags ? `Escribe lo que dirá ${selected.name}… Ej.: [whispering] No le digas a nadie. [laughs]` : `Escribe lo que dirá ${selected.name}…`}
                 className="input-field resize-y min-h-[110px] leading-relaxed"
               />
+              {selected.audioTags && (
+                <div className="mt-2 space-y-1.5">
+                  {AUDIO_TAGS.map((g) => (
+                    <div key={g.group} className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-meta text-ink-subtle w-28 shrink-0">{g.group}</span>
+                      {g.tags.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => insertTag(t)}
+                          className="h-6 px-2 rounded-pill border border-hairline font-mono text-[11px] text-ink-muted hover:text-ink hover:bg-surface-800/60"
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                  <p className="text-meta text-ink-subtle">
+                    Emoción y forma de hablar van antes de las palabras; los sonidos, donde ocurren. Las etiquetas van en inglés y cuentan como caracteres.
+                    {lines.length === 0 ? ' La primera línea activa la voz en BytePlus ($2 una vez, salvo que uses un ID de la consola).' : ''}
+                  </p>
+                </div>
+              )}
             </div>
+
+            {selected.audioTags && (
+              <div>
+                <label htmlFor="vc-style" className="eyebrow mb-2 block">Estilo (opcional, en inglés)</label>
+                <input
+                  id="vc-style"
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="Ej.: Warm and natural · Tired, speaking quietly · Excited sports commentator"
+                  className="input-field"
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3">
               <select value={genLanguage} onChange={(e) => setGenLanguage(e.target.value)} className="input-field max-w-[220px]" aria-label="Idioma">
@@ -456,7 +648,7 @@ export function VoiceClonePanel({ voiceAssets, onGenerated }: { voiceAssets: any
       </div>
 
       {showPicker && <AudioLibraryPicker onClose={() => setShowPicker(false)} onSelect={(a) => { setReference(a); setShowPicker(false) }} />}
-      {showRecorder && <RecorderModal onClose={() => setShowRecorder(false)} onConfirm={(a) => { setReference(a); setShowRecorder(false) }} />}
+      {recorder && <RecorderModal key={recorder} source={recorder} onClose={() => setRecorder(null)} onConfirm={(a) => { setReference(a); setRecorder(null) }} />}
     </div>
   )
 }

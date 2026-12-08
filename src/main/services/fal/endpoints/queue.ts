@@ -72,7 +72,7 @@ export async function cancelRequest(
   urls: FalRequestUrls = {}
 ): Promise<void> {
   try {
-    await client.request(queueUrl(urls.cancelUrl) || `/${appPath(modelId)}/requests/${requestId}/cancel`, { method: 'DELETE' })
+    await client.request(queueUrl(urls.cancelUrl) || `/${appPath(modelId)}/requests/${requestId}/cancel`, { method: 'PUT' })
   } catch {}
 }
 

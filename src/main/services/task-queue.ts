@@ -158,6 +158,17 @@ function logRun(raw: any, taskId: string, step: string, message: string, payload
   } catch {}
 }
 
+/** File type of downloaded image bytes, or null when unrecognized (then the default is kept) */
+export function sniffImageType(buf: Buffer): { ext: string; mime: string } | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf.toString('ascii', 1, 4) === 'PNG') return { ext: '.png', mime: 'image/png' }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', mime: 'image/jpeg' }
+  if (buf.length >= 6 && buf.toString('ascii', 0, 4) === 'GIF8') return { ext: '.gif', mime: 'image/gif' }
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return { ext: '.webp', mime: 'image/webp' }
+  const head = buf.subarray(0, 2048).toString('utf8').replace(/^﻿/, '').trimStart().toLowerCase()
+  if (/^(<\?xml|<!--|<!doctype svg|<svg)/.test(head) && head.includes('<svg')) return { ext: '.svg', mime: 'image/svg+xml' }
+  return null
+}
+
 export class TaskQueue extends EventEmitter implements RecoverableQueue {
   private apiClient: OpenfieldApiClient
   readonly processing = new Set<string>()
@@ -340,7 +351,9 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
     const extraAudioUrls = type === 'audio' ? resultUrls.slice(1) : []
     if (extraAudioUrls.length > 0) extraParams.variation = 1
 
-    const defaultMime = () => type === 'image' ? 'image/png' : type === 'audio' ? AUDIO_MIMES[audioExt] : 'video/mp4'
+    const IMAGE_FORMAT_MIMES: Record<string, string> = { jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' }
+    const imageMime = IMAGE_FORMAT_MIMES[String(taskPayload?.outputFormat || '').toLowerCase()] || 'image/png'
+    const defaultMime = () => type === 'image' ? imageMime : type === 'audio' ? AUDIO_MIMES[audioExt] : 'video/mp4'
 
     const updatePlaceholderWithRemote = () => {
       if (!remoteUrl) return
@@ -372,19 +385,31 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
         const resp = await fetch(remoteUrl)
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         const buffer = Buffer.from(await resp.arrayBuffer())
+        let mime = defaultMime()
+        // GPT Image 2.6 can return JPEG, WebP, GIF or SVG: name and type the file by its content
+        const sniffed = type === 'image' ? sniffImageType(buffer) : null
+        if (sniffed) {
+          mime = sniffed.mime
+          if (sniffed.ext !== ext) {
+            fileName = `${assetId}${sniffed.ext}`
+            localPath = `${subDir}/${fileName}`
+          }
+        }
         await fs.mkdir(subDir, { recursive: true })
         await fs.writeFile(localPath, buffer)
 
         // For videos, ensure h264 encoding for browser playback.
-        // For images, convert to WebP when the setting is enabled.
+        // For images, convert to WebP when the setting is enabled — never an animated GIF or an
+        // SVG, nor a format the user asked for explicitly.
         let fileSize = buffer.length
-        let mime = defaultMime()
+        const requestedFormat = String(taskPayload?.outputFormat || '').toLowerCase()
+        const keepFormat = mime === 'image/gif' || mime === 'image/svg+xml' || (requestedFormat !== '' && requestedFormat !== 'png')
         if (type === 'video') {
           try {
             const result = await ensurePlayableVideo(localPath)
             fileSize = result.size
           } catch {}
-        } else if (type === 'image') {
+        } else if (type === 'image' && !keepFormat) {
           const res = await ensureImageWebp(localPath, mime)
           localPath = res.path
           mime = res.mime

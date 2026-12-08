@@ -9,6 +9,7 @@ import { redactPayload } from './payload-redact'
 import { persistMediaToAssets, hydratePayloadMedia } from './media-persist'
 import { ReplicateApiClient, getReplicateModel, resolveReplicateModelId, P_VIDEO_AVATAR_VOICES, P_VIDEO_AVATAR_LANGUAGES, type Prediction } from './replicate'
 import { pVideo2Kind, buildPVideo2Input, validatePVideo2Input, type MediaRef } from './pruna/inputs'
+import { isJpegOrPng, toJpegOrPng } from './image-format'
 import { registerRecoverableProvider, readApiKey, canAutoResume, RemoteJobFailedError, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 
 const POLL_INTERVAL_MS = 2000
@@ -69,6 +70,45 @@ function isLipsync(modelId: string): boolean {
 async function replicateMediaUri(ref: MediaRef, fallbackMime: string): Promise<string | null> {
   if (ref?.base64) return `data:${ref.mime || fallbackMime};base64,${ref.base64}`
   return typeof ref?.url === 'string' && /^https?:\/\//.test(ref.url) ? ref.url : null
+}
+
+/** Replicate recommends its files API over data URIs for anything larger than 1 MB */
+const MAX_INLINE_BYTES = 1024 * 1024
+/** Image inputs of Kling 4.0, which takes only jpg/jpeg/png */
+const KLING_V4_IMAGE_KEYS = new Set(['start_image', 'end_image', 'middle_images', 'reference_images'])
+
+/**
+ * Final pass over a prediction input: Kling 4.0 images that are not JPG/PNG are converted to PNG,
+ * and data URIs over 1 MB are uploaded to Replicate's files API and replaced by their URL (on an
+ * upload error the data URI is kept, as before).
+ */
+async function prepareInputMedia(client: ReplicateApiClient, apiModel: string, input: Record<string, any>, log: (msg: string) => void): Promise<void> {
+  const fix = async (key: string, value: string): Promise<string> => {
+    const m = /^data:([^;,]*)(?:;[^,]*)?;base64,(.*)$/s.exec(value)
+    if (!m) return value
+    let mime = m[1] || 'application/octet-stream'
+    let buffer: Buffer = Buffer.from(m[2], 'base64')
+    let converted = false
+    if (apiModel === 'kwaivgi/kling-v4.0' && KLING_V4_IMAGE_KEYS.has(key) && !isJpegOrPng(buffer)) {
+      ;({ buffer, mime } = await toJpegOrPng(buffer))
+      converted = true
+    }
+    if (buffer.length > MAX_INLINE_BYTES) {
+      try {
+        const ext = (mime.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '') || 'bin'
+        const url = await client.uploadFile(buffer, mime, `${key}.${ext}`)
+        log(`Uploaded ${key} (${(buffer.length / 1048576).toFixed(1)} MB) to Replicate files`)
+        return url
+      } catch (err: any) {
+        log(`Upload of ${key} failed, sending it inline: ${err?.message || err}`)
+      }
+    }
+    return converted ? `data:${mime};base64,${buffer.toString('base64')}` : value
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value === 'string') input[key] = await fix(key, value)
+    else if (Array.isArray(value)) input[key] = await Promise.all(value.map(v => typeof v === 'string' ? fix(key, v) : v))
+  }
 }
 
 function modelName(modelId: string): string {
@@ -451,6 +491,7 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
         if (!input.video && payload.model === 'philz1337x/crystal-video-upscaler') throw new Error('Crystal Upscaler requiere un video de referencia.')
         if ((!input.video || !input.audio) && isLipsync(payload.model)) throw new Error('Lipsync requiere un video y un audio de referencia.')
 
+        await prepareInputMedia(this.apiClient, apiModelId(payload.model), input, msg => logRun(raw, task.taskId, 'api-request', msg))
         logRun(raw, task.taskId, 'api-request', `Creating prediction: model=${modelName(payload.model)}, resolution=${payload.resolution || '720p'}`)
         prediction = await this.apiClient.createPrediction(version ? { version, input } : { model: apiModelId(payload.model), input })
         predictionId = prediction.id

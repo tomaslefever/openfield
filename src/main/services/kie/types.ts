@@ -1,3 +1,5 @@
+import type { Gpt26Options } from './endpoints/gpt-image-2-6'
+
 export interface KieTaskResponse {
   code: number
   msg: string
@@ -32,14 +34,15 @@ export interface KieAccountResponse {
   data: number
 }
 
-export interface GenerateImageParams {
+export interface GenerateImageParams extends Gpt26Options {
   prompt: string
   model: string
   aspectRatio?: string
   resolution?: string
   imageBase64?: string
   imageMime?: string
-  imageRefs?: { base64: string; mime: string }[]
+  /** GPT Image 2.6 Flare / Sunburst: refType "mask" or "markup" sends that image as mask_url / markup */
+  imageRefs?: { base64: string; mime: string; url?: string; name?: string; refType?: string; assetId?: string }[]
 }
 
 export interface GenerateVideoParams {

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const electronAPI = {
   assets: {
@@ -81,6 +81,7 @@ const electronAPI = {
     cancelTask: (taskId: string) => ipcRenderer.invoke('apimart:task:cancel', taskId),
     models: () => ipcRenderer.invoke('apimart:models:list'),
     account: () => ipcRenderer.invoke('apimart:account'),
+    finalizeDraft: (assetId: string, resolution?: '1080p' | '4k') => ipcRenderer.invoke('apimart:finalizeDraft', assetId, resolution),
   },
   kling: {
     generate: (params: any) => ipcRenderer.invoke('kling:generate', params),
@@ -107,6 +108,8 @@ const electronAPI = {
     account: () => ipcRenderer.invoke('elevenlabs:account'),
     designVoice: (params: any) => ipcRenderer.invoke('elevenlabs:designVoice', params),
     createDesignedVoice: (params: any) => ipcRenderer.invoke('elevenlabs:createDesignedVoice', params),
+    customVoices: () => ipcRenderer.invoke('elevenlabs:customVoices'),
+    deleteVoice: (voiceId: string) => ipcRenderer.invoke('elevenlabs:deleteVoice', voiceId),
   },
   voiceClone: {
     info: () => ipcRenderer.invoke('voiceClone:info'),
@@ -122,6 +125,9 @@ const electronAPI = {
   transcription: {
     info: () => ipcRenderer.invoke('transcription:info'),
     fromBase64: (params: any) => ipcRenderer.invoke('transcription:fromBase64', params),
+    fromPath: (filePath: string, language?: string) => ipcRenderer.invoke('transcription:fromPath', filePath, language),
+    /** Disk path of a File from an <input> or a drop ('' when it has none, e.g. dragged from a browser) */
+    pathForFile: (file: File) => webUtils.getPathForFile(file),
     fromAsset: (assetId: string, language?: string) => ipcRenderer.invoke('transcription:fromAsset', assetId, language),
     save: (params: any) => ipcRenderer.invoke('transcription:save', params),
   },

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Wand2, Loader, Check, Copy, Save, UserRound } from 'lucide-react'
+import { Wand2, Loader, Check, Copy, Save, UserRound, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useElementsStore } from '../../stores/elements-store'
 
@@ -14,6 +14,21 @@ interface Preview {
   mediaType: string
   durationSecs: number
   assetId: string
+}
+
+interface SlotVoice {
+  id: string
+  name: string
+  category: string
+  createdAt: number
+}
+
+const CATEGORY_LABEL: Record<string, string> = {
+  generated: 'Diseñada',
+  cloned: 'Clonada',
+  professional: 'Clon profesional',
+  shared: 'De la biblioteca',
+  famous: 'De la biblioteca',
 }
 
 function api() {
@@ -41,6 +56,8 @@ export function VoiceDesignPanel({ onSaved }: { onSaved?: () => void }) {
   const [saving, setSaving] = useState(false)
   const [savedVoice, setSavedVoice] = useState<{ voiceId: string; name: string } | null>(null)
   const [elementId, setElementId] = useState('')
+  const [slotVoices, setSlotVoices] = useState<SlotVoice[] | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const descOk = description.trim().length >= 20 && description.trim().length <= 1000
   const textLen = text.trim().length
@@ -77,11 +94,38 @@ export function VoiceDesignPanel({ onSaved }: { onSaved?: () => void }) {
     try {
       const voice = await api()?.createDesignedVoice({ name: name.trim(), description: description.trim(), generatedVoiceId: selected })
       setSavedVoice(voice)
+      setSlotVoices(null)
       toast.success(`Voz "${voice.name}" guardada`)
     } catch (err: any) {
-      toast.error(err?.message || 'No se pudo guardar la voz')
+      const msg = String(err?.message || '')
+      if (msg.includes('voice_limit_reached')) {
+        // The plan's custom-voice slots are full: list them so one can be freed here
+        try {
+          setSlotVoices(await api()?.customVoices() || [])
+        } catch {
+          setSlotVoices([])
+        }
+      } else {
+        toast.error(msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || 'No se pudo guardar la voz')
+      }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const deleteSlotVoice = async (v: SlotVoice) => {
+    const usedBy = elements.filter((el) => el.voiceId === v.id).map((el) => el.name)
+    const warn = usedBy.length ? `\n\nEstá asignada a: ${usedBy.join(', ')}. Esos elementos se quedarán sin voz.` : ''
+    if (!window.confirm(`¿Borrar "${v.name}" de tu cuenta de ElevenLabs? No se puede deshacer.${warn}`)) return
+    setDeletingId(v.id)
+    try {
+      await api()?.deleteVoice(v.id)
+      setSlotVoices((list) => (list || []).filter((x) => x.id !== v.id))
+      toast.success(`"${v.name}" borrada. Ya puedes guardar la voz nueva.`)
+    } catch (err: any) {
+      toast.error(String(err?.message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || 'No se pudo borrar la voz')
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -198,6 +242,40 @@ export function VoiceDesignPanel({ onSaved }: { onSaved?: () => void }) {
               {saving ? <Loader size={13} className="animate-spin" /> : <Save size={13} />}
               {savedVoice ? 'Guardada' : 'Guardar voz'}
             </button>
+          </div>
+        )}
+
+        {slotVoices && !savedVoice && (
+          <div className="space-y-3 p-4 rounded-xl border border-amber-500/40 bg-amber-500/5">
+            <div>
+              <p className="text-body text-ink font-emphasis">Tu plan de ElevenLabs ya no tiene espacio para voces propias</p>
+              <p className="text-meta text-ink-muted mt-1">
+                Borra una de estas para liberar un espacio y vuelve a pulsar «Guardar voz». Las opciones de arriba siguen disponibles. También puedes subir de plan en ElevenLabs.
+              </p>
+            </div>
+            {slotVoices.length === 0 ? (
+              <p className="text-meta text-ink-subtle">No se pudo leer la lista de voces. Bórralas desde elevenlabs.io → Voices.</p>
+            ) : (
+              <div className="space-y-2">
+                {slotVoices.map((v) => {
+                  const usedBy = elements.filter((el) => el.voiceId === v.id)
+                  return (
+                    <div key={v.id} className="flex items-center gap-3 p-2.5 rounded-lg border border-hairline bg-surface-soft">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-body text-ink truncate">{v.name}</p>
+                        <p className="text-meta text-ink-subtle truncate">
+                          {[CATEGORY_LABEL[v.category] || v.category, v.createdAt ? new Date(v.createdAt * 1000).toLocaleDateString() : '', usedBy.length ? `usada por ${usedBy.map((e) => e.name).join(', ')}` : ''].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <button onClick={() => deleteSlotVoice(v)} disabled={!!deletingId} className="btn-secondary flex items-center gap-1.5">
+                        {deletingId === v.id ? <Loader size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                        Borrar
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 

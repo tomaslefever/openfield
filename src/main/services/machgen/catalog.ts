@@ -164,11 +164,12 @@ export const MACHGEN_MODELS: MachgenModelDef[] = [
     allowedAspectRatiosByTask: { I2V: ['adaptive'] },
     allowedDurations: Array.from({ length: 27 }, (_, i) => 4 + i), // 4..30 s, 1 s steps
     defaultFps: 24,
-    // With an input video MachGen bills input + output seconds at a lower rate
+    // machgen.ai/pricing (2026-11-27). With an input video MachGen bills input + output seconds at
+    // a lower rate, at least 5/3 × the output, rounded up to whole seconds
     prices: [
-      { resolution: '480p', height: 480, costPerSec: 0.10, costPerSecWithVideoInput: 0.06 },
-      { resolution: '720p', height: 720, costPerSec: 0.23, costPerSecWithVideoInput: 0.14 },
-      { resolution: '1080p', height: 1080, costPerSec: 0.59, costPerSecWithVideoInput: 0.32 },
+      { resolution: '480p', height: 480, costPerSec: 0.103, costPerSecWithVideoInput: 0.061 },
+      { resolution: '720p', height: 720, costPerSec: 0.231, costPerSecWithVideoInput: 0.138 },
+      { resolution: '1080p', height: 1080, costPerSec: 0.569, costPerSecWithVideoInput: 0.34 },
     ],
   },
   {
@@ -359,6 +360,57 @@ export const MACHGEN_MODELS: MachgenModelDef[] = [
     prices: [
       { resolution: '720p', height: 720, costPerSec: 0.04 },
       { resolution: '1080p', height: 1080, costPerSec: 0.08 },
+    ],
+  },
+  {
+    // HappyWan / HappyWan Prime (Wan 4.0, listed on machgen.ai/pricing since 2026-12-07). MachGen
+    // has no docs page for them yet: tasks, heights, ratios and durations follow the model's
+    // public spec (2-45 s, 480p/720p/1080p) and Alibaba-Wan-3.0 above — not verified against
+    // the API. Prices are the launch promotion (list: $0.05 / $0.10 / $0.20, Prime $0.068 /
+    // $0.14 / $0.28).
+    id: 'HappyWan',
+    name: 'HappyWan (MachGen)',
+    category: 'Wan',
+    hosting: 'Partner',
+    supportedTasks: ['T2V', 'I2V', 'R2V'],
+    supportsT2V: true,
+    supportsI2V: true,
+    supportsEndFrame: true,
+    supportsR2V: true,
+    supportsVideoRef: true,
+    supportsAudioRef: true,
+    supportsUpscale: false,
+    allowedHeights: [480, 720, 1080],
+    allowedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    allowedDurations: Array.from({ length: 44 }, (_, i) => 2 + i), // 2..45 s, 1 s steps
+    defaultFps: 24,
+    prices: [
+      { resolution: '480p', height: 480, costPerSec: 0.043 },
+      { resolution: '720p', height: 720, costPerSec: 0.085 },
+      { resolution: '1080p', height: 1080, costPerSec: 0.17 },
+    ],
+  },
+  {
+    id: 'HappyWan-Prime',
+    name: 'HappyWan Prime (MachGen)',
+    category: 'Wan',
+    hosting: 'Partner',
+    supportedTasks: ['T2V', 'I2V', 'R2V'],
+    supportsT2V: true,
+    supportsI2V: true,
+    supportsEndFrame: true,
+    supportsR2V: true,
+    supportsVideoRef: true,
+    supportsAudioRef: true,
+    supportsUpscale: false,
+    allowedHeights: [480, 720, 1080],
+    allowedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    allowedDurations: Array.from({ length: 44 }, (_, i) => 2 + i), // 2..45 s, 1 s steps
+    defaultFps: 24,
+    prices: [
+      { resolution: '480p', height: 480, costPerSec: 0.058 },
+      { resolution: '720p', height: 720, costPerSec: 0.119 },
+      { resolution: '1080p', height: 1080, costPerSec: 0.238 },
     ],
   },
   {
@@ -856,6 +908,7 @@ export const MACHGEN_MODELS: MachgenModelDef[] = [
 const ALIASES: Record<string, string> = {
   'kling-3-0': 'Kling-v3',
   'wan-3-0': 'Alibaba-Wan-3.0',
+  'wan-4-0': 'HappyWan',
   'flux-dev': 'FLUX.2-dev',
   'flux-schnell': 'FLUX.2-dev',
   'flux-2-pro': 'FLUX.2-dev',

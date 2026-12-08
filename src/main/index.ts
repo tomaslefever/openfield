@@ -17,6 +17,7 @@ import { initUpdater, checkForUpdates } from './services/updater'
 import { applyNativeTheme, normalizeTheme, windowBackground } from './services/theme'
 import { readSetting } from './ipc/helpers'
 import { registerAssetProtocol } from './services/asset-protocol'
+import { registerSystemAudioCapture } from './services/system-audio'
 
 const isDev = process.env.NODE_ENV === 'development' || process.argv.includes('--dev')
 let mainWindow: BrowserWindow | null = null
@@ -190,6 +191,7 @@ app.whenReady().then(async () => {
     app.setAppUserModelId(app.isPackaged ? 'com.openfield.desktop' : process.execPath)
   }
   registerAssetProtocol()
+  registerSystemAudioCapture()
 
   Menu.setApplicationMenu(null)
 

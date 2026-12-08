@@ -54,6 +54,22 @@ async function uploadRef(
   return undefined
 }
 
+/**
+ * Kling 4.0 on KIE rejects any @mention that is not an asset of the request. The composer tags
+ * images as @image_N in the order they are attached; keyframe-to-video names them @first_frame /
+ * @keyframe_N / @last_frame instead. `rename` maps a composer tag (e.g. "image_2") to its endpoint
+ * name, or null when that asset is not sent; app element tokens (@element:Name) become plain text,
+ * and every other @mention that is not a declared asset loses its @.
+ */
+function kling4Mentions(prompt: string, allowed: Set<string>, rename: (tag: string) => string | null = t => t): string {
+  return prompt
+    .replace(/@element:/gi, '')
+    .replace(/(?<!\w)@([A-Za-z]\w*)/g, (_whole, tag: string) => {
+      const mapped = rename(tag.toLowerCase())
+      return mapped && allowed.has(mapped) ? `@${mapped}` : tag
+    })
+}
+
 /** Attached images in order: imageRefs, else the single imageBase64 / imageUrl */
 function imageInputsOf(params: GenerateVideoParams): { base64?: string; url?: string; mime?: string }[] {
   if (params.imageRefs?.length) return params.imageRefs
@@ -265,6 +281,81 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
     return createTask(client, actualModel, omniInput)
   }
 
+  // HappyWan / HappyWan Prime (Wan 4.0, docs.kie.ai/market/happywan/video): one endpoint for
+  // text-to-video, first / last frame, references (50 images, 10 videos, 10 audios, cited as
+  // Image1 / Video1 / Audio1), editing and extension. The mode comes as an id suffix:
+  // happywan/video/edit, happywan/video-prime/extend. 2–45 s; input + output video ≤ 90 s.
+  if (params.model.startsWith('happywan/video')) {
+    const mode = params.model.endsWith('/edit') ? 'edit' : params.model.endsWith('/extend') ? 'extend' : null
+    const actualModel = mode ? params.model.slice(0, params.model.lastIndexOf('/')) : params.model
+    const res = String(params.resolution || '720p').toUpperCase()
+    const input: Record<string, any> = {
+      resolution: ['480P', '720P', '1080P'].includes(res) ? res : '720P',
+      audio: params.sound !== undefined ? !!params.sound : true,
+    }
+    const prompt = (params.prompt || '').trim()
+    if (prompt) input.prompt = prompt
+    const duration = Math.min(45, Math.max(2, Math.round(Number(params.duration) || 5)))
+    const ratio = params.aspectRatio && ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(params.aspectRatio) ? params.aspectRatio : 'adaptive'
+
+    const uploadAll = async (refs: { base64?: string; url?: string; mime?: string }[], mime: string, max: number) => {
+      const urls: string[] = []
+      for (const ref of refs) {
+        const url = await uploadRef(client, ref, mime)
+        if (url) urls.push(url)
+      }
+      return urls.slice(0, max)
+    }
+    const videoUrls = await uploadAll(params.videoRefs || [], 'video/mp4', 10)
+    const audioUrls: string[] = []
+    for (const ref of params.audioRefs || []) {
+      if (ref.base64) {
+        const audio = await ensureKieAudioRef(ref.base64, ref.mime || 'audio/mpeg')
+        const url = await uploadFileBase64(client, audio.base64, audio.mime)
+        if (url) audioUrls.push(url)
+      } else if (ref.audioUrl) {
+        audioUrls.push(ref.audioUrl)
+      }
+    }
+
+    if (mode) {
+      if (!videoUrls.length) throw new Error(`HappyWan ${mode === 'edit' ? 'Edit' : 'Extend'} necesita un video de origen.`)
+      if (!prompt) throw new Error('HappyWan necesita un prompt para editar o extender un video.')
+      input.reference_task_type = mode
+      input.reference_video_urls = videoUrls
+      // Edit and extend only take the adaptive ratio; edit also follows the source length
+      input.aspect_ratio = 'adaptive'
+      input.duration = mode === 'edit' ? -1 : duration
+      if (mode === 'edit') {
+        const imageUrls = await uploadAll(imageInputsOf(params), 'image/png', 50)
+        if (imageUrls.length) input.reference_image_urls = imageUrls
+        if (audioUrls.length) input.reference_audio_urls = audioUrls.slice(0, 10)
+      }
+      return createTask(client, actualModel, input)
+    }
+
+    input.duration = duration
+    const firstFrame = await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png')
+    const lastFrame = await uploadRef(client, { base64: params.lastFrameBase64, url: params.lastFrameUrl }, 'image/png')
+    if (firstFrame || lastFrame) {
+      // Frames cannot be combined with reference media
+      if (firstFrame) input.first_frame_url = firstFrame
+      if (lastFrame) input.last_frame_url = lastFrame
+      input.aspect_ratio = ratio
+      return createTask(client, actualModel, input)
+    }
+    const imageUrls = await uploadAll(imageInputsOf(params), 'image/png', 50)
+    if (imageUrls.length) input.reference_image_urls = imageUrls
+    if (videoUrls.length) input.reference_video_urls = videoUrls
+    if (audioUrls.length) input.reference_audio_urls = audioUrls.slice(0, 10)
+    const hasRefs = imageUrls.length > 0 || videoUrls.length > 0 || audioUrls.length > 0
+    if (hasRefs) input.reference_task_type = 'reference'
+    else if (!prompt) throw new Error('HappyWan necesita un prompt.')
+    // "adaptive" has no media to follow in plain text-to-video
+    input.aspect_ratio = !hasRefs && ratio === 'adaptive' ? '16:9' : ratio
+    return createTask(client, actualModel, input)
+  }
+
   // Wan 3.0: multimodal video generation (text-to-video, FF/LF, reference images/videos/audios)
   if (params.model === 'wan/3-0-video' || params.model === 'wan-3-0-video' || params.model === 'wan-3.0') {
     const actualModel = 'wan/3-0-video'
@@ -382,10 +473,22 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
   ) {
     const isFlash = params.model.startsWith('kling-4.0/flash-')
     const imageInputs = imageInputsOf(params)
+    const prompt = (params.prompt || '').trim()
+    if (!prompt) throw new Error('Kling 4.0 necesita un prompt.')
     const klingInput: Record<string, any> = {
-      prompt: params.prompt || '',
+      prompt,
       duration: Math.min(isFlash ? 20 : 30, Math.max(3, Math.round(Number(params.duration) || 5))),
       resolution: !isFlash && String(params.resolution || '').toLowerCase() === '1080p' ? '1080p' : '720p',
+    }
+    const imageTag = (tag: string) => /^image_(\d+)$/.exec(tag)
+    // Uploads that succeeded, with the composer's 1-based @image_N number of each
+    const uploadImages = async () => {
+      const out: { n: number; url: string }[] = []
+      for (let i = 0; i < imageInputs.length; i++) {
+        const url = await uploadRef(client, imageInputs[i], 'image/png')
+        if (url) out.push({ n: i + 1, url })
+      }
+      return out
     }
 
     const firstFrame = await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png')
@@ -393,56 +496,143 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
       if (params.lastFrameBase64 || params.lastFrameUrl) {
         throw new Error('Kling 4.0 Flash no admite último frame (solo el primero). Usa Kling 4.0 para FF + LF.')
       }
-      const first = firstFrame || await uploadRef(client, imageInputs[0], 'image/png')
+      const firstImage = firstFrame ? undefined : await uploadRef(client, imageInputs[0], 'image/png')
+      const first = firstFrame || firstImage
       if (first) {
         klingInput.first_frame_url = first
       } else {
         // Text-to-video: the aspect ratio only applies without a first frame (no "auto" here)
-        klingInput.aspect_ratio = params.aspectRatio && ['16:9', '9:16', '1:1', '21:9'].includes(params.aspectRatio) ? params.aspectRatio : '16:9'
+        klingInput.aspect_ratio = params.aspectRatio && ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'].includes(params.aspectRatio) ? params.aspectRatio : '16:9'
       }
+      klingInput.prompt = kling4Mentions(prompt, new Set(first ? ['first_frame'] : []),
+        t => t === 'first_frame' ? t : firstImage && imageTag(t)?.[1] === '1' ? 'first_frame' : null)
       return createTask(client, params.model, klingInput)
     }
     if (params.model === 'kling-4.0/keyframe-to-video') {
-      const frames: string[] = []
-      for (const ref of imageInputs) {
-        const url = await uploadRef(client, ref, 'image/png')
-        if (url) frames.push(url)
-      }
-      klingInput.first_frame_url = firstFrame || frames.shift()
+      const frames = await uploadImages()
+      const startImage = firstFrame ? undefined : frames.shift()
+      klingInput.first_frame_url = firstFrame || startImage?.url
       if (!klingInput.first_frame_url) throw new Error('Kling 4.0 keyframes needs a first frame')
       const lastFrame = await uploadRef(client, { base64: params.lastFrameBase64, url: params.lastFrameUrl }, 'image/png')
       if (lastFrame) klingInput.last_frame_url = lastFrame
       // Frames (first + keyframes + last) allowed by duration: 3 s → 4 … 8 s → 9, 9 s or longer → 10
       const maxFrames = klingInput.duration >= 9 ? 10 : klingInput.duration + 1
       const maxKeyframes = Math.min(8, maxFrames - 1 - (lastFrame ? 1 : 0))
-      if (frames.length && maxKeyframes > 0) klingInput.keyframe_urls = frames.slice(0, maxKeyframes)
+      const keyframes = maxKeyframes > 0 ? frames.slice(0, maxKeyframes) : []
+      if (keyframes.length) klingInput.keyframe_urls = keyframes.map(f => f.url)
+      // @image_N → the frame that image became; images left out lose their mention
+      const allowed = new Set(['first_frame', ...keyframes.map((_, i) => `keyframe_${i + 1}`), ...(lastFrame ? ['last_frame'] : [])])
+      klingInput.prompt = kling4Mentions(prompt, allowed, t => {
+        const m = imageTag(t)
+        if (!m) return t
+        const n = Number(m[1])
+        if (startImage?.n === n) return 'first_frame'
+        const k = keyframes.findIndex(f => f.n === n)
+        return k >= 0 ? `keyframe_${k + 1}` : null
+      })
       return createTask(client, params.model, klingInput)
     }
 
-    const imageUrls: string[] = []
-    for (const ref of imageInputs) {
-      const url = await uploadRef(client, ref, 'image/png')
-      if (url) imageUrls.push(url)
-    }
+    const imageUrls = (await uploadImages()).map(f => f.url).slice(0, 10)
     const videoUrls: string[] = []
     for (const ref of params.videoRefs || []) {
       const url = await uploadRef(client, ref, 'video/mp4')
       if (url) videoUrls.push(url)
     }
-    if (imageUrls.length) klingInput.image_urls = imageUrls.slice(0, 10)
+    if (imageUrls.length) klingInput.image_urls = imageUrls
     if (videoUrls.length) klingInput.video_urls = videoUrls.slice(0, 5)
+    klingInput.prompt = kling4Mentions(prompt, new Set([
+      ...imageUrls.map((_, i) => `image_${i + 1}`),
+      ...videoUrls.slice(0, 5).map((_, i) => `video_${i + 1}`),
+    ]))
     const hasRefs = imageUrls.length > 0 || videoUrls.length > 0
-    const ratio = params.aspectRatio && ['auto', '16:9', '9:16', '1:1', '21:9'].includes(params.aspectRatio) ? params.aspectRatio : undefined
+    const ratio = params.aspectRatio && ['auto', '16:9', '9:16', '1:1', '21:9', '4:3', '3:4'].includes(params.aspectRatio) ? params.aspectRatio : undefined
     klingInput.aspect_ratio = ratio && !(ratio === 'auto' && !hasRefs) ? ratio : hasRefs ? 'auto' : '16:9'
     return createTask(client, params.model, klingInput)
   }
 
+  // Gemini Omni 1.2 Flash (docs.kie.ai/market/google/gemini-omni-flash-1-2): one model, the mode
+  // follows the inputs. A video (video_list, ≤ 15 s) → editing: no duration, billed for the input
+  // length. Else a first frame (+ last frame, 3–10 s) or text with up to 6 reference images
+  // (3–15 s). Images + 2 per video ≤ 7. Audio is always generated; no Omni voices or characters.
+  if (params.model === 'google/gemini-omni-flash-1-2') {
+    const res = String(params.resolution || '').toLowerCase()
+    const omniInput: Record<string, any> = {
+      prompt: params.prompt || '',
+      resolution: ['360p', '720p', '1080p', '4k'].includes(res) ? res : '720p',
+      aspect_ratio: params.aspectRatio === '9:16' || params.aspectRatio === 'auto' ? params.aspectRatio : '16:9',
+    }
+    const ffRef = params.firstFrameBase64 || params.firstFrameUrl ? { base64: params.firstFrameBase64, url: params.firstFrameUrl } : undefined
+    const lfRef = params.lastFrameBase64 || params.lastFrameUrl ? { base64: params.lastFrameBase64, url: params.lastFrameUrl } : undefined
+    const videoUrl = await uploadRef(client, params.videoRefs?.[0], 'video/mp4')
+    // Frames are exclusive with videos and reference images; a last frame needs a first frame
+    const useFrames = !videoUrl && !!ffRef
+    const refInputs = useFrames ? imageInputsOf(params) : [...(ffRef ? [ffRef] : []), ...imageInputsOf(params), ...(lfRef ? [lfRef] : [])]
+    if (videoUrl) {
+      omniInput.video_list = [videoUrl]
+    } else {
+      const maxDur = useFrames && lfRef ? 10 : 15
+      omniInput.duration = Math.min(maxDur, Math.max(3, Math.round(Number(params.duration) || 8)))
+    }
+    if (useFrames) {
+      omniInput.first_frame_url = await uploadRef(client, ffRef, 'image/png')
+      const lastFrame = lfRef ? await uploadRef(client, lfRef, 'image/png') : undefined
+      if (lastFrame) omniInput.last_frame_url = lastFrame
+    } else {
+      const slots = videoUrl ? 5 : 6
+      const imageUrls: string[] = []
+      for (const ref of refInputs) {
+        if (imageUrls.length >= slots) break
+        const url = await uploadRef(client, ref, 'image/png')
+        if (url && !imageUrls.includes(url)) imageUrls.push(url)
+      }
+      if (imageUrls.length) omniInput.image_urls = imageUrls
+    }
+    return createTask(client, params.model, omniInput)
+  }
+
+  // PixVerse V6 Max (docs.kie.ai/market/pixverse/v6-max-*): text-to-video, or image-to-video with
+  // exactly one image (the output follows its aspect ratio). 1–15 s, 360p–1080p in "quality",
+  // optional audio. No last frame, references, negative prompt or storyboard.
+  if (params.model === 'pixverse-v6-max/text-to-video' || params.model === 'pixverse-v6-max/image-to-video') {
+    if (params.lastFrameBase64 || params.lastFrameUrl) {
+      throw new Error('PixVerse V6 Max no admite último frame: usa solo una imagen inicial.')
+    }
+    const res = String(params.resolution || '').toLowerCase().replace('-audio', '')
+    const pvInput: Record<string, any> = {
+      prompt: params.prompt || '',
+      quality: ['360p', '540p', '720p', '1080p'].includes(res) ? res : '720p',
+      duration: Math.min(15, Math.max(1, Math.round(Number(params.duration) || 5))),
+      generate_audio_switch: !!params.sound,
+    }
+    const image = (await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png'))
+      || (await uploadRef(client, imageInputsOf(params)[0], 'image/png'))
+    if (image) {
+      pvInput.image_urls = [image]
+      return createTask(client, 'pixverse-v6-max/image-to-video', pvInput)
+    }
+    const ratios = ['16:9', '4:3', '1:1', '3:4', '9:16', '2:3', '3:2', '21:9']
+    pvInput.aspect_ratio = params.aspectRatio && ratios.includes(params.aspectRatio) ? params.aspectRatio : '16:9'
+    return createTask(client, 'pixverse-v6-max/text-to-video', pvInput)
+  }
+
+  // KIE Video Upscale (docs.kie.ai/market/kie/video-upscale): one public source video (≤ 50 MB,
+  // ≤ 60 s, checked after download) fitted into a 1080P / 2K / 4K box. Length, fps and audio kept.
+  if (params.model === 'video/upscale') {
+    const videoUrl = await uploadRef(client, params.videoRefs?.[0], 'video/mp4')
+    if (!videoUrl) throw new Error('KIE Video Upscale necesita un video de origen.')
+    const res = String(params.resolution || '').toUpperCase()
+    return createTask(client, params.model, { video_url: videoUrl, resolution: ['1080P', '2K', '4K'].includes(res) ? res : '2K' })
+  }
+
   // Grok Imagine Video 1.5 Preview: image_urls is required (one image, cited as @image1); first and
   // last frame optional, first frame alone doubles as the image. 1–15 s, 480p/720p/1080p.
+  // With a first frame, attached images after the first become mid-video keyframes (up to 4).
   if (params.model === 'grok-imagine-video-1-5-preview') {
     const firstFrame = await uploadRef(client, { base64: params.firstFrameBase64, url: params.firstFrameUrl }, 'image/png')
     const lastFrame = await uploadRef(client, { base64: params.lastFrameBase64, url: params.lastFrameUrl }, 'image/png')
-    const image = (await uploadRef(client, imageInputsOf(params)[0], 'image/png')) || firstFrame
+    const grokImages = imageInputsOf(params)
+    const image = (await uploadRef(client, grokImages[0], 'image/png')) || firstFrame
     if (!image) throw new Error('Grok Imagine Video 1.5 necesita una imagen o un primer frame')
     const res = String(params.resolution || '').toLowerCase()
     const grokInput: Record<string, any> = {
@@ -455,6 +645,19 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
     if (firstFrame) grokInput.first_frame_url = firstFrame
     if (lastFrame) grokInput.last_frame_url = lastFrame
     if (params.sound !== undefined) grokInput.enable_audio = !!params.sound
+    // Keyframes ({ url, timestamp_s }): whole seconds strictly inside the clip, ≥ 1/3 s apart.
+    // Spread evenly; at most duration − 1 of them so every timestamp is a distinct second.
+    if (firstFrame && grokImages.length > 1) {
+      const dur: number = grokInput.duration
+      const keyframeUrls: string[] = []
+      for (const ref of grokImages.slice(1, 1 + Math.min(4, dur - 1))) {
+        const url = await uploadRef(client, ref, 'image/png')
+        if (url) keyframeUrls.push(url)
+      }
+      if (keyframeUrls.length) {
+        grokInput.keyframes = keyframeUrls.map((url, i) => ({ url, timestamp_s: Math.round(((i + 1) * dur) / (keyframeUrls.length + 1)) }))
+      }
+    }
     return createTask(client, params.model, grokInput)
   }
 

@@ -250,3 +250,242 @@ Integrado en código, sin probar en vivo (ninguna generación pagada):
 - **ElevenLabs**: Eleven v4 Turbo, Video to Music (MCP).
 
 Bloqueado o descartado: `whisper-1` → `gpt-transcribe` (sin timestamps ni traducción), Gemini Omni 1.2 Flash en APIMart (sin docs), MiniMax H3 Omni y Eleven v4 en MachGen (sin docs), Kling 4.0 en Higgsfield (sin docs).
+
+### Actualización 2026-11-06: GPT Image 2.6
+
+- **APIMart**: GPT Image 2.6 Flare y Sunburst integrados (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`), ya disponibles. Se cobran por tokens (salida de imagen 240 créditos por 1M, unos $24, 20% bajo OpenAI). Openfield envía `quality: "high"`; con `auto` APIMart reserva al precio de `max` y la calidad varía. Las variantes `-ext` aparecen en las páginas del modelo pero no están documentadas: no se ofrecen.
+- **KIE**: Flare y Sunburst pasaron a cobrar por tokens ($27 por 1M de salida). El precio por imagen se corrigió de $0.03 / $0.05 / $0.08 (copiado de la 2.5) a $0.117 / $0.45 / $0.90 en 1K / 2K / 4K, estimado en calidad alta. Estimado en calidad alta hasta confirmarlo con una generación real (ver 2026-11-27: KIE ya acepta `quality`).
+- Precios estimados desde los tokens de OpenAI en calidad alta (1K ≈ $0.13, 2K ≈ $0.50, 4K ≈ $1.00 a precio de lista): KIE × 0.9, APIMart × 0.8. Ojo: en calidad baja y media la 2.6 consume 4,2× y 3,3× los tokens de salida de la 2.5.
+
+### Actualización 2026-11-10: correo de KIE
+
+Integrados en KIE, sin probar en vivo:
+
+- **Gemini Omni 1.2 Flash** (`google/gemini-omni-flash-1-2`): por segundo, 360p $0.02, 720p $0.045, 1080p $0.05, 4K $0.11. Un solo modelo que elige el modo por las entradas: texto con hasta 6 imágenes de referencia o primer frame (3–15 s), primer + último frame (3–10 s), o edición con un video (≤ 15 s, se cobra el largo del video, sin duración). Audio siempre activo; no acepta voces ni personajes Omni. Ojo: la página de KIE aún dice "Not Live" en el README, aunque el formulario, la API y el correo ya lo anuncian.
+- **PixVerse V6 Max** (`pixverse-v6-max/text-to-video`, `/image-to-video`): 1–15 s, 360p–1080p en el campo `quality`, audio opcional (`generate_audio_switch`). Imagen a video con una sola imagen, que define la relación de aspecto. Sin último frame ni referencias.
+- **KIE Video Upscale** (`video/upscale`): 1080P / 2K / 4K a $0.0075 / $0.015 / $0.03 por segundo del clip. Video público de hasta 50 MB y 60 s; mantiene duración, fps y audio.
+- **Grok Imagine Video 1.5**: fotogramas intermedios (`keyframes`, hasta 4, `{ url, timestamp_s }`). Con primer frame, las imágenes adjuntas después de la primera se reparten en segundos enteros dentro del clip. 1080p confirmado a 8 créditos/s.
+- Ya estaban y el correo confirma sus precios: GPT Image 2.6, Kling 4.0, Kling 4.0 Flash, OmniHuman 2.0, FLUX 3 Klein.
+- No se integró: Nemotron 3.5 Transcribe (candidato para subtítulos automáticos), Kimi K3.1 Pro, GPT-6.1 Terra, covers de Suno por id y pistas a WAV.
+
+### Actualización 2026-11-27: opciones de GPT Image 2.6 en KIE
+
+KIE publicó el esquema completo (docs.kie.ai/market/gpt/gpt-image-2-6-*). El composer muestra los controles al elegir un GPT Image 2.6 de KIE, y los agentes los pasan por `extra_params`. Sin probar en vivo.
+
+- **Flare / Sunburst**: `quality` (low, medium, high, xhigh, max, auto; por defecto medium), `output_format` (png, jpeg, webp, gif, svg), `background` (auto, opaque, transparent), `complexity`, `moderation`, `output_compression` (solo JPEG/WebP), GIF con `frame_count` 2–16 y `frame_duration_ms`, SVG con `svg.model`. En edición, `mask_url` o `markup`: en el composer se elige en «Más» qué imagen adjunta es la máscara o el markup; por MCP, `mask_asset_id` / `markup_asset_id`.
+- **Economy**: solo `background` y salida PNG o GIF (con referencias, solo PNG).
+- El precio estimado de Flare/Sunburst se escala por calidad con las proporciones de Replicate para el mismo modelo (low 0,39×, medium 0,7×, high 1×, xhigh y auto 1,95×, max 3,9×). Antes la app no mandaba calidad y KIE usaba medium.
+- Los resultados se guardan con su formato real (JPEG, WebP, GIF, SVG). Un GIF o SVG nunca se convierte a WebP, y tampoco un formato pedido a propósito.
+
+### Actualización 2026-11-27: precios de Seedance 2.5
+
+Revisados en la página de cada proveedor. Precio por segundo de salida, sin video de entrada (480p / 720p / 1080p):
+
+| Proveedor | 480p | 720p | 1080p | Antes (1080p) | Notas |
+|---|---|---|---|---|---|
+| APIMart (Gold) | $0,0961 | $0,216 | **$0,5346** | $0,45 | Platinum/Diamond ≈ $0,4811. Con video: $0,0576 / $0,1296 / $0,3192 sobre entrada + salida |
+| MachGen | $0,103 | $0,231 | $0,569 | $0,59 | Con video: $0,061 / $0,138 / $0,34, mínimo 5/3 × la salida |
+| Higgsfield | $0,1177 | $0,2647 | $0,6518 | ≈$1,04 (estimado por tokens) | Ya no cobra por tokens: tarifa × segundos. Con referencias: $0,1387 / $0,3264 / $0,7858. Edit/Extend igual que referencias |
+| KIE | $0,14 | $0,315 | $0,79 | sin cambio | 4K $1,255 (no ofrecido en la app). Bonos de +10% en recargas grandes |
+| fal | $0,2205 | $0,473 | $1,164 | sin cambio | Con video ≈ × 0,598. Promo Black Friday de créditos hasta el 1-dic |
+
+Todos aceptan hasta 30 s por clip. Un clip de 20 s en 1080p cuesta $10,69 en APIMart, $11,38 en MachGen, $13,04 en Higgsfield, $15,80 en KIE y $23,28 en fal.
+
+### Actualización 2026-11-28: Seedance 2.5 y MAGI-2 en APIMart
+
+**Seedance 2.5 (APIMart)** revisado contra docs.apimart.ai/es/api-reference/videos/seedance-2-5/generation. Antes usaba el payload genérico y tenía estos fallos:
+
+- Mandaba `model: "seedance-2-5"`; la API documenta `seedance-2.5`.
+- No mandaba `resolution`: todo salía a 720p (el default) aunque la app cobrara 1080p.
+- Primer y último fotograma iban como imágenes de referencia sueltas, sin rol.
+- Los videos y audios de referencia no se enviaban.
+- El audio nativo quedaba apagado si no venía el switch (la API lo activa por defecto).
+
+Ahora tiene builder propio: `size` (con `adaptive`, obligatorio en primer/último fotograma, edit y extend), `resolution` 480p/720p/1080p/**4k**, 4–30 s, `generate_audio`, `image_urls` o `image_with_roles`, `video_urls`, `audio_urls`, `seed`. Las etiquetas `@image1` / `@video1` / `@audio1` del compositor se mandan como `@图片1` / `@视频1` / `@音频1`. Con `/edit` o `/extend` en el id se declara `omni_reference_task_type`. 4K: $0,8609/s ($0,5277/s con video de entrada). Draft (agregado el mismo día, como en MachGen): la opción «Draft 480p» manda `draft: true` a 480p; en la ficha del asset, «Generar final 1080p» o «Generar final 4K» crea una tarea nueva con solo `draft_task_id` y `resolution` (lo demás se hereda; reenviarlo da 400). APIMart guarda el draft 3 días, y la app rechaza antes el final de un draft vencido. Si el canal del draft no soporta 4K, APIMart responde 400 sin cobrar y se puede pedir el 1080p. Falta: `return_last_frame` y la variante Flash (`seedance-2-5-flash`, 480p/720p, $0,1419/s).
+
+**MAGI-2 (Sand AI)** agregado (`magi-2`). Siempre 1080p, 4–30 s, audio nativo, $0,08/s (Gold) en todos los modos, con o sin audio. Texto a video, primer + último fotograma (`first_frame_image` / `last_frame_image`) o referencias (10 imágenes, 5 videos y 5 audios de 30 s en total). Rechaza `negative_prompt`, `watermark`, edit y extend. Los fotogramas no se combinan con referencias.
+
+**Subida de video y audio**: APIMart ya tiene `/v1/uploads/videos` (50 MB) y `/v1/uploads/audios` (15 MB). Los videos y audios de referencia locales se suben ahí (`retention_days=3`, el nivel gratis) en vez de exigir una URL pública. Afecta a todos los builders de APIMart (Kling V4, MiniMax H3 Max, Vidu Q4, Seedance 2.5, MAGI-2).
+
+Probado en vivo el 2026-11-28 (workspace KIA Regional, una imagen de referencia, 5 s, 16:9): MAGI-2 salió en 1920×1080 a 25 fps con audio, en unos 5,5 min; Seedance 2.5 salió en 854×480 a 24 fps con audio, en unos 3,3 min, y APIMart aceptó la etiqueta `@图片1`. Sin probar todavía: primer/último fotograma, referencias de video o audio (y su subida), 4K, edit y extend.
+
+Pendiente (resuelto el 2026-11-29, ver abajo): Seedance 2.0 en APIMart tenía los mismos fallos.
+
+### Actualización 2026-11-29: catálogo APIMart completo
+
+Se revisaron todos los modelos de APIMart contra su página en docs.apimart.ai y la lista en vivo (`GET /v1/models`). Los precios son la columna Gold de apimart.ai/model/<slug>.
+
+**Qué estaba mal.** Todos los modelos sin builder propio usaban un payload genérico. Ese payload:
+
+- mandaba ids que no existen;
+- no mandaba `resolution`;
+- mezclaba fotogramas con referencias;
+- no enviaba videos ni audios.
+
+Además, el id de tarea solo se leía de `data[0].task_id`. Ahora también se lee de la forma unificada `data.id` (HTTP 202).
+
+**Ahora cada modelo tiene su builder** (`src/main/services/apimart-queue.ts`, `buildModelRequest`). Solo manda los campos que documenta su página. El payload genérico se eliminó: un modelo sin builder falla con un mensaje claro.
+
+Para todos los builders:
+
+- Una sola imagen adjunta es el primer fotograma.
+- Varias imágenes son referencias.
+- El switch FF/LF manda primer y último fotograma explícitos.
+- Los videos y audios locales se suben a APIMart.
+- Los errores de validación salen en español antes de enviar nada.
+
+**Ids corregidos:**
+
+| Modelo | Antes | Ahora |
+|---|---|---|
+| Seedance 2.0 | `seedance-2-0` | `seedance-2.0` |
+| Seedream 5.0 Lite | `seedream-5-lite` | `seedream-5-0-lite` |
+| Hailuo 2.3 | `minimax-hailuo-2.3` | `MiniMax-Hailuo-2.3` |
+| MiniMax H3 | `minimax-h3` | `MiniMax-H3` |
+| SkyReels V4 | `skyreels-v4` | `skyreels-v4-fast` |
+| Wan 3.0 | `wan3.0` | `wan3.0-video` |
+| Vidu Q3 Pro | `vidu-q3-pro` | `viduq3-pro` |
+| Vidu Q3 Turbo | `vidu-q3-turbo` | `viduq3-turbo` |
+| Vidu Q3 | `vidu-q3` | `viduq3` |
+
+Se quitó «Veo 3» (`veo3` no existe; quedan Veo 3.1 Fast y Quality oficiales).
+
+**Builders nuevos y sus reglas:**
+
+- **Imágenes** (`image-basic`): Nano Banana 2 y Pro, Imagen 4, GPT Image 2 y 2.5 Ext, Seedream 4.5 / 5.0 Lite / Pro / Flash, Qwen Image 3.0.
+  - GPT Image 2 va en minúsculas (`1k`/`2k`/`4k`).
+  - En Seedream 4.5 y 5.0 Lite, `auto` exige imágenes de entrada.
+- **Grok Imagine 2.0 Ext** (`grok-image`): ahora también imagen a imagen. «2K» se manda como `resolution: "quality"`.
+- **Seedance 2.0**: referencias (9 imágenes, 3 videos, 3 audios) o fotogramas con `image_with_roles`. No se pueden combinar.
+- **Hailuo 2.3**: sin aspecto ni último fotograma. 10 s solo en 768p.
+- **FLUX 3 Video**: las imágenes son fotogramas clave en orden. Un video se continúa.
+- **SkyReels V4 Fast**: fotogramas, o referencias Omni (`ref_images` y `ref_videos`). Las etiquetas `@image1` / `@video1` se agregan al prompt si faltan.
+- **HappyHorse 1.0**: primer fotograma, o 1–9 referencias.
+- **Wan 3.0**: fotogramas o referencias (10 imágenes, 5 videos, 5 audios). Las etiquetas van como `图1` / `视频1` / `音频1`.
+- **Wan 2.7**: con referencias pasa a `wan2.7-r2v` («image 1» / «video 1»). El audio es solo música de fondo en texto a video.
+- **Kling 2.6 / v3** (`mode` std/pro/4k):
+  - Primer y último fotograma.
+  - En 2.6 el audio solo va en 1080p y nunca con último fotograma.
+  - En 2.6 el último fotograma exige 1080p.
+- **Kling v3 Omni / O1**: referencias con `<<<image_N>>>`, fotogramas con `image_with_roles` y un video `feature` en `video_list`.
+- **Kling 3.0 Turbo**: solo primer fotograma.
+- **Vidu Q3 Pro / Turbo**: texto, primer fotograma, o primer + último fotograma.
+- **Vidu Q3** (`viduq3`): solo referencias, 1–7 imágenes. Se renombró a «Vidu Q3 Referencias».
+- **Grok Imagine Video**: 480p/720p. Un video se edita.
+- **Pixverse v6**:
+  - Una imagen es imagen a video.
+  - Primer + último fotograma da 5 u 8 s.
+  - 2–7 imágenes van como `img_references`.
+  - Un video se extiende con `extend_from_task_id`, solo si salió de Pixverse v6 en APIMart.
+- **Gemini Omni 1.1 Flash Ext**: duración 4/6/8/10. Acepta 1 imagen como fotograma, o 1 o 3 como referencias (2 da error).
+- **Gemini Omni 1.1 Flash y Flash Preview**: sin campo de duración (clips de 10 s). Un video se edita.
+
+**Precios (Gold, por segundo salvo imágenes):**
+
+| Modelo | Precio |
+|---|---|
+| Seedance 2.0 | $0,066 / $0,142 / $0,3544 / $0,722 (480p–4K); con video $0,04 / $0,0858 / $0,2157 / $0,4443 sobre entrada + salida |
+| Hailuo 2.3 | $0,0488 / $0,072 |
+| H3 | $0,0571 / $0,0914; las imágenes después de la quinta cuestan $0,0229 cada una |
+| FLUX 3 Video | $0,136 / $0,232 |
+| SkyReels V4 Fast | $0,064 / $0,088 / $0,22 |
+| HappyHorse | $0,13 / $0,23 |
+| Wan 3.0 | $0,0329 / $0,0658 / $0,1315 |
+| Wan 2.7 | $0,0664 / $0,1096 |
+| Kling 2.6 | $0,0368 / $0,0625; 1080p con audio $0,125 |
+| Kling v3 | $0,0672 / $0,0896 / $0,4286; con audio $0,1008 / $0,1344 |
+| Kling 3.0 Turbo | $0,1144 / $0,1432 |
+| Kling v3 Omni | $0,0672 / $0,0896 / $0,4286; con audio $0,0896 / $0,112 |
+| Kling O1 | $0,0672 / $0,0896 |
+| Vidu Q3 Pro | $0,056 / $0,12 / $0,128 |
+| Vidu Q3 Turbo | $0,032 / $0,048 / $0,056 |
+| Vidu Q3 | $0,04 / $0,08 / $0,10 |
+| Grok Imagine Video | $0,04 / $0,056 |
+| Pixverse v6 | $0,016 / $0,024 / $0,032 / $0,064; con audio $0,024 / $0,032 / $0,04 / $0,08 |
+| Gemini Omni 1.1 Flash Ext | por generación según duración: 360p $0,15–0,225; 720p/1080p $0,25–0,40; 4K $0,75–0,90; con video $0,04 / $0,08 / $0,24 por segundo de entrada |
+| Gemini Omni 1.1 Flash | $0,0296 / $0,088 / $0,132 / $0,264 |
+| Imágenes | GPT Image 2 desde $0,0085; Seedream 4.5 $0,026; Seedream 5.0 Lite $0,028; Qwen 3.0 $0,0206; Grok 2.0 Ext $0,015; Nano Banana 2 $0,0536–0,1208; Nano Banana Pro $0,02–0,03 |
+
+Las filas `-audio` de APIMart se aplican solas con el switch de sonido (`PromptComposer`, `effectiveResolution`).
+
+**Sin verificar o sin modelar:**
+
+- Ninguno de estos builders se probó en vivo.
+- La lista en vivo muestra `Omni-Flash-Ext`, pero la documentación exige `gemini-omni-1.1-flash-ext`. Se dejó el de la documentación.
+- Imagen 4.0 no tiene página de documentación propia. Usa los campos comunes de imagen.
+- No se modelan en el costo estimado:
+  - FLUX 3 Video con video ($0,328 / $0,424 por s).
+  - Kling Omni/O1 con video ($0,1008 / $0,1344 por s).
+  - SkyReels con video de referencia ($0,12 / $0,16 / $0,40 por s).
+- Variantes no agregadas:
+  - Seedance 2.0 Fast / Mini.
+  - Seedance 2.5 Flash.
+  - HappyHorse 1.1.
+  - Seedream 5.5.
+  - Gemini Omni 1.2 Flash.
+  - Veo 3.1 Fast/Quality/Lite no oficiales.
+
+### Actualización 2026-12-01: Seed TTS 3.0 (BytePlus) como 4.º motor de clonación
+
+Voice Studio → Clonar voz suma **Seed TTS 3.0 · BytePlus** (`byteplus-seedtts3`) junto a fal Qwen3-TTS, Replicate Qwen3-TTS y ElevenLabs IVC. Va por la API directa de BytePlus, no por un agregador. Documentación: `docs.byteplus.com/en/docs/byteplusvoice` (registro de voz, HTTP streaming, audio tags, idiomas).
+
+**Configuración:** Providers → BytePlus, setting `byteplusApiKey`. La key se crea en la consola de BytePlus (Settings → API Keys) y viaja en la cabecera `X-Api-Key`.
+
+**Clonar** (`POST https://voice.ap-southeast-1.bytepluses.com/api/v3/tts/voice_clone`):
+
+- La referencia se convierte con ffmpeg a WAV mono de 24 kHz y 16 bits. BytePlus no acepta webm ni flac. Un clip de 60 s pesa unos 2,8 MB; el máximo es 10 MB.
+- La referencia debe durar entre 10 y 60 s; lo ideal es 14–30 s. El panel y main lo validan.
+- Sin ID de consola se crea una voz post-pago: `speaker_id: "custom_speaker_id"` y `custom_speaker_id: "openfield-<12 hex>"`. Ese formato cumple la regex de BytePlus.
+- Con un ID de la consola (`S_…`, campo opcional del formulario) se entrena ese espacio. Cada ID admite hasta 15 entrenamientos.
+- `language` es el id de idioma de clonación: es 3, en 1, pt 5, fr 7, de 6, it 9, ja 2, ko 8, zh 0, ru 12. «Automático» no se admite, porque el valor por defecto de la API sería chino.
+- La transcripción es opcional. Si existe, va en `extra_params.prompt_text`.
+- El `speaker_id` devuelto se guarda en `cloned_voices.embedding_url`, igual que el `voice_id` de ElevenLabs.
+
+**Generar** (`POST …/api/v3/text-to-speech/{speaker_id}/streaming`):
+
+- Cuerpo: `{ text, model_id: "dola-seed-tts-3.0", language_code }`. `language_code` es `es`, `en`… o `auto`.
+- El estilo opcional va en `voice_settings.instructions: ["Warm and natural"]`.
+- La respuesta llega en líneas JSON. Los fragmentos base64 de los eventos `audio` se unen en un mp3; un evento `error` se muestra como error.
+- El asset queda con `model_used = dola-seed-tts-3.0`. Contiene «tts», así que el Timeline lo trata como voz para el autoducking.
+- En el panel, una voz Seed TTS muestra botones para insertar etiquetas en el cursor y un campo «Estilo».
+  - Etiquetas de emoción y forma de hablar: `[whispering]`, `[excited]`, `[sarcastic]`, `[slow]`…
+  - Etiquetas de sonido: `[laughs]`, `[sighs]`, `[clears throat]`…
+  - Las etiquetas van en inglés y cuentan como caracteres.
+- MCP `cloned_voice_generate` acepta `instructions`. `cloned_voice_list` informa `audioTags: true`.
+
+**Costos:**
+
+- $0,02 por 1.000 caracteres (pago por uso, $20 por millón).
+- Cada voz post-pago cuesta $2 una sola vez, cobrados en la primera síntesis.
+- Al activar BytePlus se reciben 20.000 caracteres y 10 voces gratis.
+- Una voz post-pago que solo se registra y no se usa se borra a los 7 días.
+- Borrar la voz en Openfield no la borra en BytePlus; se gestiona en su consola.
+
+**Sin verificar:**
+
+- Nada se probó en vivo; solo hay una prueba offline de los cuerpos, el WAV y el parseo del stream.
+- No se sabe si las voces de prueba de la cuenta se usan con `custom_speaker_id` o requieren un ID `S_…` de la consola.
+- No se sabe si una respuesta de `voice_clone` puede llegar con un estado de entrenamiento distinto de 2/4. Solo se rechaza el 0.
+- No se probó `output_format`; se omite y el formato se detecta por los bytes, que por defecto deberían ser mp3.
+
+## HappyWan / Wan 4.0 (Alibaba, 2026-12-07)
+
+HappyWan es Wan 4.0, el modelo que en la Arena de Higgsfield figuraba como «Black Falcon». Genera de 2 a 45 s en 480p, 720p o 1080p, con audio nativo, y acepta hasta 50 imágenes, 10 videos y 10 audios de referencia. Tiene dos niveles: estándar y Prime.
+
+| Proveedor | IDs | $/s 480p / 720p / 1080p | Video de entrada |
+|---|---|---|---|
+| KIE | `happywan/video`, `happywan/video-prime` (+ `/edit`, `/extend`) | 0,05 / 0,10 / 0,20 · Prime 0,068 / 0,14 / 0,28 | misma tarifa · Prime 0,0408 / 0,084 / 0,168 |
+| fal | `alibaba/happy-wan/[prime/]{text-to-video,image-to-video,reference-to-video,edit-video,extend-video}` | igual que KIE, con 50 % de descuento hasta 2026-12-14 00:00 UTC | igual que KIE |
+| APIMart | `happywan`, `happywan-prime` (+ `/edit`, `/extend`) | 0,0429 / 0,0857 / 0,1714 · Prime 0,0643 / 0,1286 / 0,2571 | misma tarifa · Prime 0,0386 / 0,0771 / 0,1543, tope 45 s |
+| MachGen | `HappyWan`, `HappyWan-Prime` | 0,043 / 0,085 / 0,17 · Prime 0,058 / 0,119 / 0,238 (promoción) | sin documentar |
+
+- Replicate, Higgsfield y Kling AI no lo ofrecen por API al 2026-12-07.
+- Los sufijos `/edit` y `/extend` son internos de Openfield: en KIE se traducen a `reference_task_type`, en APIMart a `omni_reference_task_type` con `video_urls`, y en fal son endpoints propios.
+- Etiquetas de referencia en el prompt: `Image1`/`Video1`/`Audio1` en KIE, `Image 1` en fal y `图1`/`视频1`/`音频1` en APIMart (Openfield las reescribe).
+- El descuento de fal se desactiva solo en la app al llegar la fecha (`HAPPYWAN_FAL_PROMO_ACTIVE`).
+
+**Sin verificar:**
+
+- No se hizo ninguna generación en vivo; solo typecheck y una prueba offline de costos.
+- MachGen solo publica el modelo en su página de precios: resoluciones, duraciones, proporciones y modos (T2V/I2V/R2V) se asumieron iguales a los de Alibaba. No se cobra video de entrada en la estimación.
+- MachGen lista además Kling-v4, Gemini-Omni-1.2-Flash, MiniMax-H3-MultiMax y Seedance-2.5-Flash solo en precios, sin documentación de parámetros; no se integraron.

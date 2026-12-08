@@ -1,6 +1,7 @@
 import { ReplicateApiClient as BaseClient } from './client'
 import { createPrediction, getPrediction, cancelPrediction } from './endpoints/predictions'
 import { getAccount } from './endpoints/account'
+import { uploadFile } from './endpoints/files'
 import type { Prediction, Account, CreatePredictionParams } from './types'
 
 /**
@@ -17,6 +18,10 @@ export class ReplicateApiClient extends BaseClient {
 
   cancelPrediction(predictionId: string): Promise<Prediction> {
     return cancelPrediction(this, predictionId)
+  }
+
+  uploadFile(buffer: Buffer, mime: string, fileName: string): Promise<string> {
+    return uploadFile(this, buffer, mime, fileName)
   }
 
   getAccount(): Promise<Account> {

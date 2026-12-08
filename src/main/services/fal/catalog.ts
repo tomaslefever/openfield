@@ -392,6 +392,20 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
   { id: 'fal-ai/google/veo-3-1', name: 'Veo 3.1', category: 'Google', type: 'video', costPerSecond: 0.15, resolutions: ['720p', '1080p'], aspectRatios: ['16:9', '9:16', '1:1'] },
   { id: 'fal-ai/kling-video/v3/text-to-video', name: 'Kling 3.0 Video', category: 'Kling', type: 'video', costPerSecond: 0.08, resolutions: ['std'], aspectRatios: ['16:9', '9:16', '1:1'] },
   { id: 'fal-ai/kling-video/v2.5/turbo', name: 'Kling 2.5 Turbo Video', category: 'Kling', type: 'video', costPerSecond: 0.05, resolutions: ['std'], aspectRatios: ['16:9', '9:16', '1:1'] },
+  // HappyWan (Wan 4.0, fal.ai/models/alibaba/happy-wan/*, Dec 2026): 2–45 s, 480p/720p/1080p, native audio.
+  // $0.05 / $0.10 / $0.20 per second (720p here); reference, edit and extend also bill the input
+  // video seconds at the same rate. Prime: $0.068 / $0.14 / $0.28, input video at 60 %.
+  // 50 % off every endpoint until 2026-12-14 00:00 UTC (see lib/models in the renderer).
+  { id: 'alibaba/happy-wan/text-to-video', name: 'HappyWan', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/image-to-video', name: 'HappyWan I2V', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/reference-to-video', name: 'HappyWan Reference', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/edit-video', name: 'HappyWan Edit', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: [] },
+  { id: 'alibaba/happy-wan/extend-video', name: 'HappyWan Extend', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: [] },
+  { id: 'alibaba/happy-wan/prime/text-to-video', name: 'HappyWan Prime', category: 'Wan', type: 'video', costPerSecond: 0.14, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/prime/image-to-video', name: 'HappyWan Prime I2V', category: 'Wan', type: 'video', costPerSecond: 0.14, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/prime/reference-to-video', name: 'HappyWan Prime Reference', category: 'Wan', type: 'video', costPerSecond: 0.14, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'alibaba/happy-wan/prime/edit-video', name: 'HappyWan Prime Edit', category: 'Wan', type: 'video', costPerSecond: 0.14, resolutions: ['480p', '720p', '1080p'], aspectRatios: [] },
+  { id: 'alibaba/happy-wan/prime/extend-video', name: 'HappyWan Prime Extend', category: 'Wan', type: 'video', costPerSecond: 0.14, resolutions: ['480p', '720p', '1080p'], aspectRatios: [] },
   // Wan 3.0: $0.05 / $0.10 / $0.20 per second at 480p / 720p / 1080p (720p here)
   { id: 'alibaba/wan-3.0/text-to-video', name: 'Wan 3.0 Video', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
   { id: 'alibaba/wan-3.0/image-to-video', name: 'Wan 3.0 I2V', category: 'Wan', type: 'video', costPerSecond: 0.10, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4'] },

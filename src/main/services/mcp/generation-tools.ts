@@ -246,6 +246,39 @@ function addReferences(payload: any, assetIds: string[]): string[] {
   return added
 }
 
+/** GPT Image 2.6 (KIE) option keys, shown in an asset's generation settings */
+const GPT26_SETTING_KEYS = ['outputFormat', 'background', 'complexity', 'moderation', 'outputCompression', 'frameCount', 'frameDurationMs', 'gifSize', 'svgModel']
+
+const GPT26_EXTRA_PARAMS_DESC = 'GPT Image 2.6 on KIE (gpt-image-2-6/*) takes: quality (low|medium|high|xhigh|max|auto, default medium; price scales with it), ' +
+  'outputFormat (png|jpeg|webp|gif|svg), background (auto|opaque|transparent; transparent needs png/webp, or gif with references), ' +
+  'complexity (low|medium|high), moderation (auto|low), outputCompression (0-100, jpeg/webp), ' +
+  'frameCount (gif: 2-16) and frameDurationMs (gif: 20-2000), gifSize (gif without references: "auto" or "WxH"), svgModel (svg: gpt-5.6-luna|gpt-5.6-terra|gpt-6-sol). ' +
+  'Economy only takes background and outputFormat png or gif (png with references; gif frameCount auto|4|9|16|25|36|64). ' +
+  'GPT Image 2.6 on APIMart (apimart/gpt-image-2.6-*) takes: quality (low|medium|high|xhigh|max, default high; price scales with it, max ≈ 4× high), ' +
+  'complexity (low|medium|high, default high: how much the model plans before drawing; no extra fee) and moderation (auto|low).'
+
+/**
+ * GPT Image 2.6 Flare / Sunburst edit: the mask / markup image rides in imageRefs with that
+ * refType (the KIE builder sends it as mask_url / markup), after the image it edits.
+ */
+function addGpt26RoleRefs(payload: any, model: string, args: Record<string, any>): void {
+  const roles = ([['mask_asset_id', 'mask'], ['markup_asset_id', 'markup']] as const).filter(([arg]) => args[arg])
+  if (roles.length === 0) return
+  if (!/^gpt-image-2-6\/(flare|sunburst)-/.test(model)) {
+    throw new ToolInputError('mask_asset_id / markup_asset_id only work with GPT Image 2.6 Flare or Sunburst on KIE (gpt-image-2-6/flare-* or gpt-image-2-6/sunburst-*)')
+  }
+  if (roles.length > 1) throw new ToolInputError('Pass either mask_asset_id or markup_asset_id, not both')
+  const [arg, role] = roles[0]
+  const asset = requireAsset(str(args[arg]))
+  const { list, entry } = referenceEntry(asset)
+  if (list !== 'imageRefs') throw new ToolInputError(`${arg} must be an image asset`)
+  const refs: any[] = (Array.isArray(payload.imageRefs) ? payload.imageRefs : []).filter((r: any) => r?.assetId !== asset.id)
+  if (!refs.some((r: any) => r?.refType !== 'mask' && r?.refType !== 'markup')) {
+    throw new ToolInputError(`${arg} needs the image to edit: pass it first in reference_asset_ids`)
+  }
+  payload.imageRefs = [...refs.filter((r: any) => r?.refType !== 'mask' && r?.refType !== 'markup'), { ...entry, refType: role }]
+}
+
 function removeReferences(payload: any, assetIds: string[]): void {
   const ids = new Set(assetIds.map(resolveAssetId))
   for (const key of Object.keys(REF_LIST_KEYS)) {
@@ -362,7 +395,7 @@ function assetDetails(asset: any) {
           type: generation.type,
           model: p.model,
           settings: Object.fromEntries(
-            ['aspectRatio', 'resolution', 'duration', 'fps', 'sound', 'draft', 'quality', 'negativePrompt']
+            ['aspectRatio', 'resolution', 'duration', 'fps', 'sound', 'draft', 'quality', 'negativePrompt', ...GPT26_SETTING_KEYS]
               .filter(k => p[k] !== undefined && p[k] !== '')
               .map(k => [k, p[k]]),
           ),
@@ -554,7 +587,9 @@ export function getGenerationTools(): McpTool[] {
           start_frame_asset_id: { type: 'string', description: 'Video: image asset pinned as the first frame (image-to-video). Allowed; for character videos prefer passing the frame in reference_asset_ids.' },
           end_frame_asset_id: { type: 'string', description: 'Video: image asset used as last frame' },
           count: { type: 'number', minimum: 1, description: 'Variants to queue, 1–4. Default 1' },
-          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24})' },
+          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24}). ' + GPT26_EXTRA_PARAMS_DESC },
+          mask_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: inpaint mask image (PNG; transparent = area to edit) for the first reference in reference_asset_ids. Not with markup_asset_id, nor with GIF/SVG output.' },
+          markup_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: transparent PNG with drawn instructions, overlaid on the first reference in reference_asset_ids. Not with mask_asset_id.' },
           user_model_confirmation: MODEL_CONFIRMATION_PROP,
         },
         required: ['prompt', 'model'],
@@ -584,6 +619,7 @@ export function getGenerationTools(): McpTool[] {
         if (Array.isArray(args.reference_asset_ids)) addReferences(payload, args.reference_asset_ids)
         if (args.start_frame_asset_id) setFrame(payload, 'firstFrameAssetId', str(args.start_frame_asset_id))
         if (args.end_frame_asset_id) setFrame(payload, 'lastFrameAssetId', str(args.end_frame_asset_id))
+        addGpt26RoleRefs(payload, str(args.model), args)
 
         if (args.extra_params && typeof args.extra_params === 'object') payload = { ...payload, ...args.extra_params }
         // References without a start/end frame mean reference mode (the preferred route for

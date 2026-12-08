@@ -382,6 +382,10 @@ export function ImageGenPage() {
         imageRefs: imageRefs?.length ? imageRefs : undefined,
         firstFrameBase64,
         lastFrameBase64,
+        // GPT Image 2.6 (KIE) / Marketing Studio options
+        quality: p.quality, moderation: p.moderation, outputFormat: p.outputFormat, background: p.background,
+        complexity: p.complexity, outputCompression: p.outputCompression, frameCount: p.frameCount,
+        frameDurationMs: p.frameDurationMs, svgModel: p.svgModel,
       })
     } catch (err: any) {
       console.error('Recreate failed:', err)

@@ -11,6 +11,7 @@ import { persistMediaToAssets } from './media-persist'
 import { ApimartApiClient, getApimartModel, APIMART_MODE_SUFFIX_RE, type ApimartTaskStatusResponse, type ApimartModelDef } from './apimart'
 import { registerRecoverableProvider, readApiKey, RemoteJobFailedError, forgetFailedJob, markPlaceholderFailed, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { resolveAssetFileForUpload, prepareUploadFile } from './asset-file'
+import { updateDraftAssetFlags, releaseDraftOfFinal } from './draft-final'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -33,6 +34,46 @@ function clampInt(value: any, min: number, max: number, fallback: number): numbe
 
 function hasAny(payload: any, keys: string[]): boolean {
   return keys.some((k) => !!payload?.[k])
+}
+
+/**
+ * APIMart Seedance 2.5 documents its media tags as @图片1 / @视频1 / @音频1 (English aliases
+ * "may" work). The composer writes @image1 / @video1 / @audio1; send the documented form.
+ */
+function seedancePromptTags(prompt: string): string {
+  return prompt
+    .replace(/@image[_ ]?(\d+)/gi, '@图片$1')
+    .replace(/@video[_ ]?(\d+)/gi, '@视频$1')
+    .replace(/@audio[_ ]?(\d+)/gi, '@音频$1')
+}
+
+/** The catalog spelling of the requested resolution (case-insensitive), else `fallback`. */
+function pickResolution(modelDef: ApimartModelDef, requested: string, fallback?: string): string {
+  const list = modelDef.resolutions || []
+  return list.find((r) => r.toLowerCase() === requested.toLowerCase()) || fallback || list[0] || requested
+}
+
+/** The composer's sound switch (sent for every video), else the model's documented default. */
+function wantsAudio(payload: any, fallback: boolean): boolean {
+  if (payload?.sound != null) return Boolean(payload.sound)
+  if (payload?.audio != null) return Boolean(payload.audio)
+  return fallback
+}
+
+/** A seed the API accepts (0..max), else undefined. */
+function validSeed(payload: any, max = 2147483647): number | undefined {
+  if (payload?.seed == null || payload.seed === '') return undefined
+  const seed = Math.round(Number(payload.seed))
+  return Number.isFinite(seed) && seed >= 0 && seed <= max ? seed : undefined
+}
+
+/** @image1 / @video1 / @audio1 (composer tags) → the form a model documents. */
+function retagPrompt(prompt: string, tags: { image?: (n: string) => string; video?: (n: string) => string; audio?: (n: string) => string }): string {
+  let out = prompt
+  if (tags.image) out = out.replace(/@image[_ ]?(\d+)/gi, (_, n) => tags.image!(n))
+  if (tags.video) out = out.replace(/@video[_ ]?(\d+)/gi, (_, n) => tags.video!(n))
+  if (tags.audio) out = out.replace(/@audio[_ ]?(\d+)/gi, (_, n) => tags.audio!(n))
+  return out
 }
 
 const FIRST_FRAME_KEYS = ['firstFrameUrl', 'firstFrameBase64', 'firstFrameAssetId']
@@ -192,89 +233,22 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
 
       logRun(raw, taskId, 'submit', `Submitting to APIMart: model=${modelId}, type=${task.type === 'audio' ? 'audio' : isImage ? 'image' : 'video'}${modeSuffix ? `, mode=${modeSuffix}` : ''}`, payload)
 
-      let submitRes: any
-      if (modelDef?.builder) {
-        // Models with a documented per-model request shape (added 2026-11)
-        const body = await this.buildModelRequest(modelDef, modeSuffix, payload)
-        logRun(raw, taskId, 'submit-body', `APIMart ${modelDef.builder} request`, body)
-        submitRes = modelDef.builder === 'flowmusic'
-          ? await this.apiClient.generateMusic(body)
-          : modelDef.type === 'image'
-            ? await this.apiClient.generateImage(body)
-            : await this.apiClient.generateVideo(body)
-      } else if (isImage) {
-        // Collect reference images if any
-        const imageUrls: string[] = []
-        if (payload.imageBase64 || payload.imageAssetId || payload.imageUrl) {
-          const u = await this.resolveSource(payload.imageUrl || payload.imageBase64, payload.imageAssetId, payload.imageMime || 'image/png')
-          if (u) imageUrls.push(u)
-        }
-        if (payload.imageRefs && Array.isArray(payload.imageRefs)) {
-          for (const ref of payload.imageRefs) {
-            const u = await this.resolveSource(ref.url || ref.base64 || ref.localPath, ref.assetId, ref.mime || 'image/png')
-            if (u && !imageUrls.includes(u)) imageUrls.push(u)
-          }
-        }
-
-        const size = payload.aspectRatio || payload.aspect_ratio || payload.size || '1:1'
-        const resolution = payload.resolution || '1K'
-
-        submitRes = await this.apiClient.generateImage({
-          model: modelId,
-          prompt: payload.prompt || '',
-          size: size === 'auto' ? '1:1' : size,
-          resolution,
-          n: 1,
-          ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
-        })
-      } else {
-        // Video task
-        const imageUrls: string[] = []
-        if (payload.firstFrameBase64 || payload.firstFrameAssetId || payload.firstFrameUrl) {
-          const u = await this.resolveSource(payload.firstFrameUrl || payload.firstFrameBase64, payload.firstFrameAssetId, 'image/png')
-          if (u) imageUrls.push(u)
-        } else if (payload.imageBase64 || payload.imageAssetId || payload.imageUrl) {
-          const u = await this.resolveSource(payload.imageUrl || payload.imageBase64, payload.imageAssetId, 'image/png')
-          if (u) imageUrls.push(u)
-        }
-
-        if (payload.lastFrameBase64 || payload.lastFrameAssetId || payload.lastFrameUrl) {
-          const u = await this.resolveSource(payload.lastFrameUrl || payload.lastFrameBase64, payload.lastFrameAssetId, 'image/png')
-          if (u) imageUrls.push(u)
-        }
-
-        if (payload.imageRefs && Array.isArray(payload.imageRefs)) {
-          for (const ref of payload.imageRefs) {
-            const u = await this.resolveSource(ref.url || ref.base64 || ref.localPath, ref.assetId, ref.mime || 'image/png')
-            if (u && !imageUrls.includes(u)) imageUrls.push(u)
-          }
-        }
-
-        let duration = payload.duration ? Number(payload.duration) : 5
-        if (modelDef?.durationMax && duration > modelDef.durationMax) {
-          duration = modelDef.durationMax
-        }
-
-        let mode = payload.mode
-        if (!mode) {
-          const resStr = String(payload.resolution || '').toLowerCase()
-          if (resStr.includes('4k')) mode = '4k'
-          else if (resStr.includes('pro') || resStr.includes('1080')) mode = 'pro'
-          else mode = 'std'
-        }
-
-        submitRes = await this.apiClient.generateVideo({
-          model: modelId,
-          prompt: payload.prompt || '',
-          mode,
-          duration,
-          aspect_ratio: payload.aspectRatio || payload.aspect_ratio || '16:9',
-          audio: payload.sound != null ? Boolean(payload.sound) : (payload.audio != null ? Boolean(payload.audio) : false),
-          ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
-        })
+      // Every catalog model has a builder that sends only its documented fields. An unknown id
+      // (a model removed from the catalog, e.g. the old "veo3") fails here instead of being
+      // sent with guessed fields.
+      if (!modelDef?.builder) {
+        throw new Error(`APIMart: el modelo "${modelId}" ya no está en el catálogo de Openfield. Elige otro modelo de APIMart.`)
       }
+      const body = await this.buildModelRequest(modelDef, modeSuffix, payload)
+      logRun(raw, taskId, 'submit-body', `APIMart ${modelDef.builder} request`, body)
+      const submitRes: any = modelDef.builder === 'flowmusic'
+        ? await this.apiClient.generateMusic(body)
+        : modelDef.type === 'image' || isImage
+          ? await this.apiClient.generateImage(body)
+          : await this.apiClient.generateVideo(body)
 
-      const apimartTaskId = submitRes?.data?.[0]?.task_id || submitRes?.data?.[0]?.id || submitRes?.task_id || submitRes?.id
+      // Classic shape {data:[{task_id}]}; the 2026-07-27 unified shape is {data:{id}}
+      const apimartTaskId = submitRes?.data?.[0]?.task_id || submitRes?.data?.[0]?.id || submitRes?.data?.task_id || submitRes?.data?.id || submitRes?.task_id || submitRes?.id
 
       if (!apimartTaskId) {
         throw new Error(`APIMart did not return a valid task_id: ${JSON.stringify(submitRes)}`)
@@ -298,13 +272,29 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
   }
 
   /**
-   * Video and audio references: APIMart only offers an image upload endpoint, so these must
-   * already be public URLs (a pasted https URL, or an asset whose provider URL is still stored).
+   * Video and audio references as public URLs. A local file (asset on disk or localPath) is
+   * uploaded to APIMart (/v1/uploads/videos, /audios); a provider URL that may have expired is
+   * only used when there is no local copy.
    */
-  private resolveRemoteMedia(ref: any, kind: 'video' | 'audio'): string {
-    const src = typeof ref === 'string' ? ref : ref?.url
-    if (typeof src === 'string' && HTTP_RE.test(src.trim())) return src.trim()
+  private async resolveRemoteMedia(ref: any, kind: 'video' | 'audio'): Promise<string> {
+    if (typeof ref === 'string' && HTTP_RE.test(ref.trim())) return ref.trim()
     const assetId = typeof ref === 'object' ? ref?.assetId : undefined
+    const pathCandidate = typeof ref === 'string' ? ref.trim() : ref?.localPath
+    const localPath = typeof pathCandidate === 'string' && pathCandidate && syncFs.existsSync(pathCandidate) ? pathCandidate : null
+    const file = assetId ? await resolveAssetFileForUpload(assetId) : null
+    const cacheKey = assetId || localPath
+    if (cacheKey && this.uploadCache.has(cacheKey)) return this.uploadCache.get(cacheKey)!
+
+    const localFile = file?.path || localPath
+    if (localFile) {
+      const prepared = await prepareUploadFile(localFile, file?.mime || ref?.mime || null)
+      const url = await this.apiClient.uploadMedia(prepared.path, kind, prepared.mime || file?.mime || ref?.mime)
+      if (cacheKey) this.uploadCache.set(cacheKey, url)
+      return url
+    }
+
+    const src = typeof ref === 'object' ? ref?.url : undefined
+    if (typeof src === 'string' && HTTP_RE.test(src.trim())) return src.trim()
     if (assetId) {
       try {
         const asset = getRawDb().prepare('SELECT file_path FROM assets WHERE id = ?').get(assetId) as any
@@ -314,12 +304,53 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     }
     throw new Error(
       kind === 'video'
-        ? 'APIMart necesita una URL pública para el video de referencia (su API solo permite subir imágenes). Usa un video generado por un proveedor o una URL https.'
-        : 'APIMart necesita una URL pública para el audio de referencia (su API solo permite subir imágenes). Usa un audio generado por un proveedor o una URL https.'
+        ? 'APIMart: no se encontró el archivo del video de referencia (ni local ni como URL https).'
+        : 'APIMart: no se encontró el archivo del audio de referencia (ni local ni como URL https).'
     )
   }
 
-  private async collectMedia(payload: any): Promise<ApimartMedia> {
+  /** Raw video references as the composer sent them (before any upload). */
+  private videoSources(payload: any): any[] {
+    return [
+      ...(Array.isArray(payload?.videoRefs) ? payload.videoRefs : []),
+      ...(Array.isArray(payload?.video_urls) ? payload.video_urls : []),
+      ...(payload?.videoUrl ? [payload.videoUrl] : []),
+      ...(payload?.video_url ? [payload.video_url] : []),
+    ]
+  }
+
+  /**
+   * APIMart task id of the completed generation that produced a video reference, when it came
+   * from one of `modelIds` (catalog ids). Extensions (Pixverse v6) take a task id, not a file.
+   */
+  private findApimartSourceJob(ref: any, modelIds: string[]): string | null {
+    const raw = getRawDb()
+    const rows: any[] = []
+    try {
+      const assetId = typeof ref === 'object' ? ref?.assetId : undefined
+      if (assetId) rows.push(raw.prepare('SELECT task_id FROM assets WHERE id = ?').get(assetId))
+      const loc = typeof ref === 'string' ? ref.trim() : (ref?.localPath || ref?.url)
+      if (typeof loc === 'string' && loc) {
+        rows.push(raw.prepare('SELECT task_id FROM assets WHERE local_path = ? OR file_path = ? ORDER BY created_at DESC').get(loc, loc))
+      }
+      for (const row of rows) {
+        const localTaskId = row?.taskId ?? row?.task_id
+        if (!localTaskId) continue
+        const t = raw.prepare("SELECT request_id, status, payload FROM tasks WHERE task_id = ? AND provider = 'apimart'").get(localTaskId) as any
+        const jobId = t?.requestId ?? t?.request_id
+        if (!jobId || t?.status !== 'completed') continue
+        let model = ''
+        try { model = JSON.parse(t.payload || '{}')?.model || '' } catch {}
+        const def = getApimartModel(model)
+        if (def && modelIds.includes(def.id)) return String(jobId)
+      }
+    } catch (e: any) {
+      console.warn('[ApimartQueue] source job lookup failed:', e?.message)
+    }
+    return null
+  }
+
+  private async collectMedia(payload: any, opts: { skipVideos?: boolean } = {}): Promise<ApimartMedia> {
     const hasExplicitFirst = hasAny(payload, FIRST_FRAME_KEYS)
     const hasExplicitLast = hasAny(payload, LAST_FRAME_KEYS)
 
@@ -348,15 +379,10 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       for (const u of payload.image_urls) if (typeof u === 'string' && HTTP_RE.test(u)) pushImage(u)
     }
 
-    const videoSources: any[] = [
-      ...(Array.isArray(payload.videoRefs) ? payload.videoRefs : []),
-      ...(Array.isArray(payload.video_urls) ? payload.video_urls : []),
-      ...(payload.videoUrl ? [payload.videoUrl] : []),
-      ...(payload.video_url ? [payload.video_url] : []),
-    ]
+    const videoSources: any[] = opts.skipVideos ? [] : this.videoSources(payload)
     const videos: string[] = []
     for (const v of videoSources) {
-      const u = this.resolveRemoteMedia(v, 'video')
+      const u = await this.resolveRemoteMedia(v, 'video')
       if (!videos.includes(u)) videos.push(u)
     }
 
@@ -366,7 +392,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     ]
     const audios: string[] = []
     for (const a of audioSources) {
-      const u = this.resolveRemoteMedia(a, 'audio')
+      const u = await this.resolveRemoteMedia(a, 'audio')
       if (!audios.includes(u)) audios.push(u)
     }
 
@@ -400,6 +426,47 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         }
       }
 
+      case 'image-basic': {
+        // Images with model / prompt / size / resolution / n / image_urls: Nano Banana 2 and Pro,
+        // Imagen 4, GPT Image 2 and 2.5 Ext, Seedream 4.5 / 5.0, Qwen Image 3.0. Resolution is
+        // sent in the catalog's spelling (GPT Image 2 is lowercase 1k/2k/4k).
+        if (!prompt) throw new Error(`${modelDef.name} necesita un prompt.`)
+        const media = await this.collectMedia(payload, { skipVideos: true })
+        const max = modelDef.maxImages ?? 10
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+        if (max === 0 && images.length > 0) throw new Error(`${modelDef.name} no acepta imágenes de referencia.`)
+        if (images.length > max) throw new Error(`${modelDef.name} admite como máximo ${max} imágenes de referencia.`)
+        const allowed = modelDef.aspectRatios || []
+        let size = allowed.includes(aspect) ? aspect : allowed.includes('auto') ? 'auto' : (allowed[0] || '1:1')
+        if (size === 'auto' && modelDef.autoNeedsImages && images.length === 0) size = '1:1'
+        return {
+          model: apiModel,
+          prompt,
+          size,
+          resolution: pickResolution(modelDef, resStr),
+          n: 1,
+          ...(modelDef.apiVersion ? { version: modelDef.apiVersion } : {}),
+          ...(images.length > 0 ? { image_urls: images } : {}),
+        }
+      }
+
+      case 'grok-image': {
+        // docs.apimart.ai/en/api-reference/images/grok-imagine-2.0-ext/generation: no 1K/2K tiers;
+        // resolution "quality" (text-to-image only) is what the 2K option sends. Up to 5 references.
+        if (!prompt) throw new Error('Grok Imagine 2.0 necesita un prompt.')
+        const media = await this.collectMedia(payload, { skipVideos: true })
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+        if (images.length > 5) throw new Error('Grok Imagine 2.0 admite como máximo 5 imágenes de referencia.')
+        const allowed = modelDef.aspectRatios || []
+        return {
+          model: apiModel,
+          prompt,
+          size: allowed.includes(aspect) ? aspect : '1:1',
+          n: 1,
+          ...(images.length > 0 ? { image_urls: images } : resStr === '2k' ? { resolution: 'quality' } : {}),
+        }
+      }
+
       case 'nano-banana-2.1': {
         // docs.apimart.ai/en/api-reference/images/gemini-nano-banana-2.1/generation
         const media = await this.collectMedia(payload)
@@ -413,6 +480,34 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
           resolution,
           n: 1,
           ...(images.length > 0 ? { image_urls: images.slice(0, 14) } : {}),
+        }
+      }
+
+      case 'gpt-image-2.6': {
+        // docs.apimart.ai/en/api-reference/images/gpt-image-2.6/generation
+        const media = await this.collectMedia(payload)
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u).slice(0, 16)
+        const resolution = resStr.includes('4k') ? '4k' : resStr.includes('2k') ? '2k' : '1k'
+        const allowed = modelDef.aspectRatios || []
+        // "auto" (or no size) lets an edit inherit the input image's aspect ratio
+        const size = allowed.includes(aspect) && aspect !== 'auto' ? aspect : 'auto'
+        // Quality / complexity / moderation from the composer (Gpt26Controls, "apimart" variant) or
+        // MCP extra_params. "auto" quality is not offered: it reserves funds at max and quality varies
+        // run to run, so anything outside the list falls back to high (matches Replicate/fal).
+        const pick = (v: unknown, ok: string[]) => (typeof v === 'string' && ok.includes(v) ? v : undefined)
+        const quality = pick(payload?.quality, ['low', 'medium', 'high', 'xhigh', 'max']) ?? 'high'
+        const complexity = pick(payload?.complexity, ['low', 'medium', 'high'])
+        const moderation = pick(payload?.moderation, ['auto', 'low'])
+        return {
+          model: apiModel,
+          prompt,
+          size,
+          resolution,
+          quality,
+          ...(complexity ? { complexity } : {}),
+          ...(moderation ? { moderation } : {}),
+          n: 1,
+          ...(images.length > 0 ? { image_urls: images } : {}),
         }
       }
 
@@ -601,18 +696,21 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         }
       }
 
-      case 'minimax-h3-max': {
-        // docs.apimart.ai/en/api-reference/videos/minimax-h3/max
+      case 'minimax-h3': {
+        // docs.apimart.ai/en/api-reference/videos/minimax-h3/generation (MiniMax-H3: 768P / 2K,
+        // 4-15 s) and minimax-h3/max (MiniMax-H3-Max: 480P / 768P / 1080P, 5-15 s). Same fields.
+        const label = modelDef.id === 'MiniMax-H3-Max' ? 'MiniMax H3 Max' : 'MiniMax H3'
         const media = await this.collectMedia(payload)
-        if (!prompt) throw new Error('MiniMax H3 Max necesita un prompt.')
-        const duration = clampInt(payload?.duration, 5, 15, 5)
-        const resolution = resStr.includes('1080') ? '1080P' : resStr.includes('480') ? '480P' : '768P'
+        if (!prompt) throw new Error(`${label} necesita un prompt.`)
+        const minDuration = Number(modelDef.durationOptions?.[0]) || 5
+        const duration = clampInt(payload?.duration, minDuration, 15, 5)
+        const resolution = pickResolution(modelDef, resStr, '768P')
         const aspects = modelDef.aspectRatios || []
         const common = { model: apiModel, prompt: prompt.slice(0, 7000), duration, resolution }
 
         if (media.firstFrame || media.lastFrame) {
           if (media.videos.length > 0 || media.audios.length > 0) {
-            throw new Error('MiniMax H3 Max: los fotogramas no se pueden combinar con videos o audios de referencia.')
+            throw new Error(`${label}: los fotogramas no se pueden combinar con videos o audios de referencia.`)
           }
           return {
             ...common,
@@ -630,7 +728,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         const refVideos = media.videos.slice(0, 3)
         const refAudios = media.audios.slice(0, 3)
         if (refAudios.length > 0 && refImages.length === 0 && refVideos.length === 0) {
-          throw new Error('MiniMax H3 Max: el audio de referencia necesita al menos una imagen o un video.')
+          throw new Error(`${label}: el audio de referencia necesita al menos una imagen o un video.`)
         }
         if (refImages.length + refVideos.length + refAudios.length > 0) {
           return {
@@ -642,6 +740,737 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
           }
         }
         return { ...common, aspect_ratio: aspects.includes(aspect) ? aspect : '16:9' }
+      }
+
+      case 'seedance-2.5': {
+        // docs.apimart.ai/es/api-reference/videos/seedance-2-5/generation. Attached images are
+        // references; only the FF/LF toggle sends first_frame / last_frame. The task type
+        // (t2v / reference / first-last frame / edit / extend) is inferred upstream unless the
+        // renderer id carries /edit or /extend.
+
+        // Final of a draft: only the draft's task id plus the fields a final may set. Prompt,
+        // references, duration, size, seed and audio are inherited; resending any of them is a 400.
+        if (payload?.draftSourceTaskId) {
+          return {
+            model: apiModel,
+            draft_task_id: String(payload.draftSourceTaskId),
+            resolution: resStr.includes('4k') ? '4k' : '1080p',
+          }
+        }
+        // Draft: a 480p sample (billed as a normal 480p video), valid 3 days for its final
+        const isDraft = payload?.draft === true
+
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('Seedance 2.5 necesita un prompt.')
+        const isEdit = modeSuffix === 'edit'
+        const isExtend = modeSuffix === 'extend'
+        if ((isEdit || isExtend) && media.videos.length === 0) {
+          throw new Error(`Seedance 2.5 ${isEdit ? 'Edit' : 'Extend'} necesita un video de origen.`)
+        }
+        const frames = [
+          ...(media.firstFrame ? [{ url: media.firstFrame, role: 'first_frame' }] : []),
+          ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+        ]
+        if (media.images.length + frames.length > 30) throw new Error('Seedance 2.5 admite como máximo 30 imágenes.')
+        if (media.videos.length > 10) throw new Error('Seedance 2.5 admite como máximo 10 videos de referencia (30 s en total).')
+        if (media.audios.length > 10) throw new Error('Seedance 2.5 admite como máximo 10 audios de referencia (30 s en total).')
+
+        const resolution = isDraft ? '480p' : resStr.includes('4k') ? '4k' : resStr.includes('1080') ? '1080p' : resStr.includes('480') ? '480p' : '720p'
+        // Edit follows the source video's length (-1); everything else is 4-30 s
+        const duration = isEdit ? -1 : clampInt(payload?.duration, 4, 30, 5)
+        // First/last-frame, edit and extend jobs only accept "adaptive". With a video or audio
+        // reference the frames are turned into reference images, so the chosen ratio applies.
+        const framesMode = frames.length > 0 && media.videos.length === 0 && media.audios.length === 0
+        const allowed = modelDef.aspectRatios || []
+        const size = isEdit || isExtend || framesMode ? 'adaptive' : allowed.includes(aspect) ? aspect : 'adaptive'
+        const generateAudio = payload?.sound != null ? Boolean(payload.sound) : payload?.audio != null ? Boolean(payload.audio) : true
+        const seed = Math.round(Number(payload?.seed))
+        // @图片N / @视频N / @音频N count from 1 in array order: references first so the composer's
+        // @image1… tags (which only count attached refs) keep pointing at the same files
+        const images = [...media.images.map((url) => ({ url, role: 'reference_image' })), ...frames]
+        return {
+          model: apiModel,
+          prompt: seedancePromptTags(prompt),
+          size,
+          resolution,
+          duration,
+          generate_audio: generateAudio,
+          ...(isDraft ? { draft: true } : {}),
+          ...(isEdit ? { omni_reference_task_type: 'edit', output_format: 'mov' } : {}),
+          ...(isExtend ? { omni_reference_task_type: 'extend' } : {}),
+          ...(frames.length > 0
+            ? { image_with_roles: images }
+            : images.length > 0 ? { image_urls: images.map((i) => i.url) } : {}),
+          ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+          ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+          ...(payload?.seed != null && payload.seed !== '' && Number.isFinite(seed) && seed >= 0 ? { seed } : {}),
+        }
+      }
+
+      case 'magi-2': {
+        // docs.apimart.ai/es/api-reference/videos/magi-2/generation. Always 1080p, 4-30 s, one
+        // rate for every mode. Attached images are references; the FF/LF toggle is image-to-video.
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('MAGI-2 necesita un prompt.')
+        const duration = clampInt(payload?.duration, 4, 30, 5)
+        const generateAudio = payload?.sound != null ? Boolean(payload.sound) : payload?.audio != null ? Boolean(payload.audio) : true
+        const seed = Math.round(Number(payload?.seed))
+        const aspects = modelDef.aspectRatios || []
+        const common = {
+          model: apiModel,
+          prompt: prompt.slice(0, 15000),
+          duration,
+          resolution: '1080p',
+          generate_audio: generateAudio,
+          ...(payload?.seed != null && payload.seed !== '' && Number.isFinite(seed) && seed >= 0 && seed <= 2147483647 ? { seed } : {}),
+        }
+
+        if (media.firstFrame || media.lastFrame) {
+          if (!media.firstFrame) throw new Error('MAGI-2: el último fotograma necesita también un primer fotograma.')
+          if (media.images.length > 0 || media.videos.length > 0 || media.audios.length > 0) {
+            throw new Error('MAGI-2: los fotogramas inicial/final no se pueden combinar con referencias.')
+          }
+          // No aspect_ratio: image-to-video follows the first frame
+          return {
+            ...common,
+            first_frame_image: media.firstFrame,
+            ...(media.lastFrame ? { last_frame_image: media.lastFrame } : {}),
+          }
+        }
+
+        const aspect_ratio = aspects.includes(aspect) ? aspect : '16:9'
+        if (media.images.length + media.videos.length + media.audios.length > 0) {
+          if (media.images.length > 10) throw new Error('MAGI-2 admite como máximo 10 imágenes de referencia.')
+          if (media.videos.length > 5) throw new Error('MAGI-2 admite como máximo 5 videos de referencia (30 s en total).')
+          if (media.audios.length > 5) throw new Error('MAGI-2 admite como máximo 5 audios de referencia (30 s en total).')
+          return {
+            ...common,
+            aspect_ratio,
+            omni_reference_task_type: 'reference',
+            ...(media.images.length > 0 ? { image_urls: media.images } : {}),
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+            ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+          }
+        }
+        return { ...common, aspect_ratio }
+      }
+
+      case 'seedance-2.0': {
+        // docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation: model "seedance-2.0",
+        // 4-15 s, `size` + `resolution`. First/last frame (image_with_roles) cannot be combined
+        // with video/audio references; 9 images, 3 videos (<15.2 s), 3 audios (<=15 s, need an
+        // image or a video).
+        const media = await this.collectMedia(payload)
+        const frames = [
+          ...(media.firstFrame ? [{ url: media.firstFrame, role: 'first_frame' }] : []),
+          ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+        ]
+        if (media.lastFrame && !media.firstFrame) throw new Error('Seedance 2.0: el último fotograma necesita también un primer fotograma.')
+        if (frames.length > 0 && (media.videos.length > 0 || media.audios.length > 0)) {
+          throw new Error('Seedance 2.0: los fotogramas inicial/final no se pueden combinar con videos o audios de referencia.')
+        }
+        if (media.images.length > 9) throw new Error('Seedance 2.0 admite como máximo 9 imágenes de referencia.')
+        if (media.videos.length > 3) throw new Error('Seedance 2.0 admite como máximo 3 videos de referencia (15 s en total).')
+        if (media.audios.length > 3) throw new Error('Seedance 2.0 admite como máximo 3 audios de referencia (15 s en total).')
+        if (media.audios.length > 0 && media.images.length === 0 && media.videos.length === 0) {
+          throw new Error('Seedance 2.0: el audio de referencia necesita al menos una imagen o un video.')
+        }
+        const hasMedia = frames.length + media.images.length + media.videos.length > 0
+        if (!prompt && !hasMedia) throw new Error('Seedance 2.0 necesita un prompt.')
+        const allowed = modelDef.aspectRatios || []
+        const seed = validSeed(payload)
+        return {
+          model: apiModel,
+          ...(prompt ? { prompt: prompt.slice(0, 4000) } : {}),
+          duration: clampInt(payload?.duration, 4, 15, 5),
+          size: frames.length > 0 ? 'adaptive' : allowed.includes(aspect) ? aspect : 'adaptive',
+          resolution: pickResolution(modelDef, resStr, '720p'),
+          generate_audio: wantsAudio(payload, true),
+          ...(frames.length > 0
+            ? { image_with_roles: [...media.images.map((url) => ({ url, role: 'reference_image' })), ...frames] }
+            : media.images.length > 0 ? { image_urls: media.images } : {}),
+          ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+          ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+          ...(seed != null ? { seed } : {}),
+        }
+      }
+
+      case 'hailuo': {
+        // docs.apimart.ai/en/api-reference/videos/minimax-hailuo-2.3/generation: optional first
+        // frame, 6 or 10 s (1080p only 6 s), no aspect ratio, no last frame or references
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('Hailuo 2.3 necesita un prompt.')
+        if (media.videos.length > 0 || media.audios.length > 0) throw new Error('Hailuo 2.3 no acepta videos ni audios de referencia.')
+        if (media.lastFrame) throw new Error('Hailuo 2.3 no admite último fotograma.')
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+        if (images.length > 1) throw new Error('Hailuo 2.3 admite una sola imagen (primer fotograma).')
+        const resolution = pickResolution(modelDef, resStr, '768p')
+        const duration = resolution !== '1080p' && Number(payload?.duration) >= 10 ? 10 : 6
+        return {
+          model: apiModel,
+          prompt: prompt.slice(0, 2000),
+          duration,
+          resolution,
+          ...(images[0] ? { first_frame_image: images[0] } : {}),
+        }
+      }
+
+      case 'flux-3-video': {
+        // docs.apimart.ai/en/api-reference/videos/flux-3-video/generation: 5-20 s, hd / fhd,
+        // image_urls are keyframes in order (1 = first frame, 2 = first + last, more = evenly
+        // spaced), a video is continued (V2V). No reference images or audio.
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('FLUX 3 Video necesita un prompt.')
+        if (media.audios.length > 0) throw new Error('FLUX 3 Video no acepta audios de referencia.')
+        if (media.videos.length > 1) throw new Error('FLUX 3 Video continúa un solo video.')
+        const allowed = modelDef.aspectRatios || []
+        const common = {
+          model: apiModel,
+          prompt,
+          duration: clampInt(payload?.duration, 5, 20, 5),
+          resolution: resStr.includes('fhd') || resStr.includes('1080') ? 'fhd' : 'hd',
+          aspect_ratio: allowed.includes(aspect) ? aspect : 'auto',
+          audio: wantsAudio(payload, true),
+        }
+        if (media.videos.length > 0) return { ...common, video_url: media.videos[0] }
+        const keyframes = [media.firstFrame, ...media.images, media.lastFrame].filter((u): u is string => !!u)
+        if (keyframes.length > 10) throw new Error('FLUX 3 Video admite como máximo 10 fotogramas clave.')
+        return { ...common, ...(keyframes.length > 0 ? { image_urls: keyframes } : {}) }
+      }
+
+      case 'skyreels-v4': {
+        // docs.apimart.ai/en/api-reference/videos/skyreels-v4/generation: first/end frame (I2V) or
+        // Omni references (tagged ref_images, one ref_video), never both. Every tag must appear
+        // in the prompt, so missing @imageN / @video1 are prepended.
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('SkyReels V4 necesita un prompt.')
+        if (media.audios.length > 0) throw new Error('SkyReels V4 no acepta audios de referencia.')
+        const common = {
+          model: apiModel,
+          duration: clampInt(payload?.duration, 3, 15, 5),
+          resolution: pickResolution(modelDef, resStr, '720p'),
+        }
+        const allowed = modelDef.aspectRatios || []
+        const aspect_ratio = allowed.includes(aspect) ? aspect : '16:9'
+        const singleImage = !media.firstFrame && !media.lastFrame && media.images.length === 1 && media.videos.length === 0
+        if (media.firstFrame || media.lastFrame || singleImage) {
+          if (media.videos.length > 0 || (!singleImage && media.images.length > 0)) {
+            throw new Error('SkyReels V4: los fotogramas inicial/final no se pueden combinar con referencias.')
+          }
+          const first = media.firstFrame || (singleImage ? media.images[0] : null)
+          return {
+            ...common,
+            prompt: prompt.slice(0, 5000),
+            ...(first ? { first_frame_image: first } : {}),
+            ...(media.lastFrame ? { end_frame_image: media.lastFrame } : {}),
+          }
+        }
+        if (media.images.length > 3) throw new Error('SkyReels V4 admite como máximo 3 imágenes de referencia.')
+        if (media.videos.length > 1) throw new Error('SkyReels V4 admite un solo video de referencia.')
+        const tags = [...media.images.map((_, i) => `@image${i + 1}`), ...media.videos.map((_, i) => `@video${i + 1}`)]
+        const missing = tags.filter((t) => !new RegExp(`${t}(?!\\d)`, 'i').test(prompt))
+        return {
+          ...common,
+          prompt: (missing.length > 0 ? `${missing.join(' ')} ${prompt}` : prompt).slice(0, 5000),
+          aspect_ratio,
+          ...(media.images.length > 0 ? { ref_images: media.images.map((url, i) => ({ tag: `@image${i + 1}`, type: 'image', image_urls: [url] })) } : {}),
+          ...(media.videos.length > 0 ? { ref_videos: [{ tag: '@video1', type: 'reference', video_url: media.videos[0] }] } : {}),
+        }
+      }
+
+      case 'happyhorse': {
+        // docs.apimart.ai/en/api-reference/videos/happyhorse-1.0/generation: t2v, first frame
+        // (no last frame) or 1-9 reference images; size is ignored with a first frame
+        const media = await this.collectMedia(payload)
+        if (media.videos.length > 0 || media.audios.length > 0) throw new Error('HappyHorse (APIMart) no acepta videos ni audios de referencia.')
+        if (media.lastFrame) throw new Error('HappyHorse no admite último fotograma.')
+        const allowed = modelDef.aspectRatios || []
+        const seed = validSeed(payload)
+        const common = {
+          model: apiModel,
+          resolution: pickResolution(modelDef, resStr, '1080P'),
+          duration: clampInt(payload?.duration, 3, 15, 5),
+          ...(seed != null ? { seed } : {}),
+        }
+        const first = media.firstFrame || (media.images.length === 1 ? media.images[0] : null)
+        if (first) {
+          if (media.firstFrame && media.images.length > 0) throw new Error('HappyHorse: el primer fotograma no se puede combinar con imágenes de referencia.')
+          return { ...common, ...(prompt ? { prompt: prompt.slice(0, 2500) } : {}), first_frame_image: first }
+        }
+        if (!prompt) throw new Error('HappyHorse necesita un prompt.')
+        if (media.images.length > 9) throw new Error('HappyHorse admite como máximo 9 imágenes de referencia.')
+        return {
+          ...common,
+          prompt: prompt.slice(0, 2500),
+          size: allowed.includes(aspect) ? aspect : '16:9',
+          ...(media.images.length > 0 ? { image_urls: media.images } : {}),
+        }
+      }
+
+      case 'happywan': {
+        // docs.apimart.ai/en/api-reference/videos/happywan/generation: frames (first, last or
+        // both) or references (50 images, 10 videos, 10 audios), never both; edit / extend take
+        // the source in video_urls. Media are cited as 图N / 视频N / 音频N.
+        const media = await this.collectMedia(payload)
+        const allowed = modelDef.aspectRatios || []
+        const base = {
+          model: apiModel,
+          resolution: pickResolution(modelDef, resStr, '720P'),
+          audio: wantsAudio(payload, true),
+        }
+        const text = retagPrompt(prompt, { image: (n) => `图${n}`, video: (n) => `视频${n}`, audio: (n) => `音频${n}` }).slice(0, 20000)
+        const duration = clampInt(payload?.duration, 2, 45, 5)
+        const refImages = media.images.slice(0, 50).map((url) => ({ url, role: 'reference_image' }))
+
+        if (modeSuffix === 'edit' || modeSuffix === 'extend') {
+          if (media.videos.length === 0) throw new Error(`HappyWan ${modeSuffix === 'edit' ? 'Edit' : 'Extend'} necesita un video de origen.`)
+          if (!text) throw new Error('HappyWan necesita un prompt para editar o extender un video.')
+          if (media.videos.length > 10) throw new Error('HappyWan admite como máximo 10 videos (45 s en total).')
+          // Edit follows the source length and ratio; extend returns only the new segment
+          return {
+            ...base,
+            prompt: text,
+            omni_reference_task_type: modeSuffix,
+            video_urls: media.videos,
+            ...(modeSuffix === 'extend' ? { duration } : {}),
+            ...(modeSuffix === 'edit' && refImages.length > 0 ? { image_with_roles: refImages } : {}),
+            ...(modeSuffix === 'edit' && media.audios.length > 0 ? { audio_urls: media.audios.slice(0, 10) } : {}),
+          }
+        }
+
+        const common = { ...base, aspect_ratio: allowed.includes(aspect) ? aspect : 'adaptive', duration }
+        const singleImage = !media.firstFrame && !media.lastFrame && media.images.length === 1 && media.videos.length === 0 && media.audios.length === 0
+        if (media.firstFrame || media.lastFrame || singleImage) {
+          if (!singleImage && (media.images.length > 0 || media.videos.length > 0 || media.audios.length > 0)) {
+            throw new Error('HappyWan: los fotogramas inicial/final no se pueden combinar con referencias.')
+          }
+          const first = media.firstFrame || (singleImage ? media.images[0] : undefined)
+          return {
+            ...common,
+            ...(text ? { prompt: text } : {}),
+            image_with_roles: [
+              ...(first ? [{ url: first, role: 'first_frame' }] : []),
+              ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+            ],
+          }
+        }
+        if (media.images.length + media.videos.length + media.audios.length > 0) {
+          if (media.images.length > 50) throw new Error('HappyWan admite como máximo 50 imágenes de referencia.')
+          if (media.videos.length > 10) throw new Error('HappyWan admite como máximo 10 videos de referencia (45 s en total).')
+          if (media.audios.length > 10) throw new Error('HappyWan admite como máximo 10 audios de referencia (45 s en total).')
+          return {
+            ...common,
+            ...(text ? { prompt: text } : {}),
+            omni_reference_task_type: 'reference',
+            generation_type: 'reference',
+            ...(refImages.length > 0 ? { image_with_roles: refImages } : {}),
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+            ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+          }
+        }
+        if (!text) throw new Error('HappyWan necesita un prompt.')
+        // "adaptive" has no media to follow in plain text-to-video
+        return { ...common, aspect_ratio: common.aspect_ratio === 'adaptive' ? '16:9' : common.aspect_ratio, prompt: text }
+      }
+
+      case 'wan3.0': {
+        // docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation: frames (first / last)
+        // or references (10 images, 5 videos, 5 audios), never both. Media are cited as 图N /
+        // 视频N / 音频N.
+        const media = await this.collectMedia(payload)
+        const allowed = modelDef.aspectRatios || []
+        const seed = validSeed(payload)
+        const common = {
+          model: apiModel,
+          resolution: pickResolution(modelDef, resStr, '720P'),
+          size: allowed.includes(aspect) ? aspect : 'adaptive',
+          duration: clampInt(payload?.duration, 2, 30, 5),
+          audio: wantsAudio(payload, true),
+          ...(seed != null ? { seed } : {}),
+        }
+        const text = retagPrompt(prompt, { image: (n) => `图${n}`, video: (n) => `视频${n}`, audio: (n) => `音频${n}` }).slice(0, 20000)
+        const singleImage = !media.firstFrame && !media.lastFrame && media.images.length === 1 && media.videos.length === 0 && media.audios.length === 0
+        if (media.firstFrame || media.lastFrame || singleImage) {
+          if (media.lastFrame && !media.firstFrame) throw new Error('Wan 3.0: el último fotograma necesita también un primer fotograma.')
+          if (!singleImage && (media.images.length > 0 || media.videos.length > 0 || media.audios.length > 0)) {
+            throw new Error('Wan 3.0: los fotogramas inicial/final no se pueden combinar con referencias.')
+          }
+          const first = media.firstFrame || media.images[0]
+          return {
+            ...common,
+            ...(text ? { prompt: text } : {}),
+            image_with_roles: [
+              { url: first, role: 'first_frame' },
+              ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+            ],
+          }
+        }
+        if (media.images.length + media.videos.length + media.audios.length > 0) {
+          if (media.images.length > 10) throw new Error('Wan 3.0 admite como máximo 10 imágenes de referencia.')
+          if (media.videos.length > 5) throw new Error('Wan 3.0 admite como máximo 5 videos de referencia (15 s en total).')
+          if (media.audios.length > 5) throw new Error('Wan 3.0 admite como máximo 5 audios de referencia (15 s en total).')
+          return {
+            ...common,
+            ...(text ? { prompt: text } : {}),
+            generation_type: 'reference',
+            ...(media.images.length > 0 ? { image_with_roles: media.images.map((url) => ({ url, role: 'reference_image' })) } : {}),
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+            ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+          }
+        }
+        if (!text) throw new Error('Wan 3.0 necesita un prompt.')
+        return { ...common, prompt: text }
+      }
+
+      case 'wan2.7': {
+        // docs.apimart.ai/en/api-reference/videos/wan2.7/generation (t2v, first / first+last
+        // frame) and wan2.7-r2v/generation (2+ images or videos, 5 in total; cited as
+        // "image 1" / "video 1"). The model is picked from the inputs.
+        const media = await this.collectMedia(payload)
+        const allowed = modelDef.aspectRatios || []
+        const seed = validSeed(payload)
+        const negative = String(payload?.negativePrompt || payload?.negative_prompt || '').trim().slice(0, 500)
+        const common = {
+          resolution: pickResolution(modelDef, resStr, '720P'),
+          ...(negative ? { negative_prompt: negative } : {}),
+          ...(seed != null ? { seed } : {}),
+        }
+        const singleImage = !media.firstFrame && !media.lastFrame && media.images.length === 1 && media.videos.length === 0
+        if (media.audios.length > 0 && (media.images.length > 0 || media.videos.length > 0 || media.firstFrame || media.lastFrame)) {
+          throw new Error('Wan 2.7: el audio solo se puede usar en texto a video (música de fondo), sin imágenes ni videos.')
+        }
+        if (media.audios.length > 1) throw new Error('Wan 2.7 admite un solo audio.')
+
+        if (media.firstFrame || media.lastFrame || singleImage) {
+          if (media.lastFrame && !media.firstFrame) throw new Error('Wan 2.7: el último fotograma necesita también un primer fotograma.')
+          if (!singleImage && (media.images.length > 0 || media.videos.length > 0)) {
+            throw new Error('Wan 2.7: los fotogramas inicial/final no se pueden combinar con referencias.')
+          }
+          const first = media.firstFrame || media.images[0]
+          return {
+            ...common,
+            model: 'wan2.7',
+            ...(prompt ? { prompt: prompt.slice(0, 5000) } : {}),
+            duration: clampInt(payload?.duration, 2, 15, 5),
+            image_with_roles: [
+              { url: first, role: 'first_frame' },
+              ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+            ],
+          }
+        }
+
+        if (media.images.length > 0 || media.videos.length > 0) {
+          if (!prompt) throw new Error('Wan 2.7 necesita un prompt en modo referencias.')
+          if (media.images.length + media.videos.length > 5) throw new Error('Wan 2.7 admite como máximo 5 referencias (imágenes y videos).')
+          return {
+            ...common,
+            model: 'wan2.7-r2v',
+            prompt: retagPrompt(prompt, { image: (n) => `image ${n}`, video: (n) => `video ${n}` }).slice(0, 5000),
+            size: allowed.includes(aspect) ? aspect : '16:9',
+            duration: clampInt(payload?.duration, 2, media.videos.length > 0 ? 10 : 15, 5),
+            ...(media.images.length > 0 ? { image_with_roles: media.images.map((url) => ({ url, role: 'reference_image' })) } : {}),
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+          }
+        }
+
+        if (!prompt) throw new Error('Wan 2.7 necesita un prompt.')
+        return {
+          ...common,
+          model: 'wan2.7',
+          prompt: prompt.slice(0, 5000),
+          size: allowed.includes(aspect) ? aspect : '16:9',
+          duration: clampInt(payload?.duration, 2, 15, 5),
+          ...(media.audios.length > 0 ? { audio_url: media.audios[0] } : {}),
+        }
+      }
+
+      case 'kling-classic': {
+        // kling-v2-6 / kling-v3 (image_urls = first [+ last] frame), kling-v3-omni and
+        // kling-video-o1 (image_with_roles with references cited as <<<image_N>>>, one reference
+        // video in video_list). `mode` std = 720p, pro = 1080p, 4k (v3 / v3 Omni).
+        const id = modelDef.id
+        const isOmni = id === 'kling-v3-omni' || id === 'kling-video-o1'
+        const label = modelDef.name
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error(`${label} necesita un prompt.`)
+        if (media.audios.length > 0) throw new Error(`${label} no acepta audios de referencia.`)
+        if (media.lastFrame && !media.firstFrame) throw new Error(`${label}: el último fotograma necesita también un primer fotograma.`)
+        const fourK = resStr.includes('4k') && (id === 'kling-v3' || id === 'kling-v3-omni')
+        const mode = fourK ? '4k' : resStr.includes('1080') || resStr === 'pro' ? 'pro' : 'std'
+        const duration = id === 'kling-v2-6' || id === 'kling-video-o1'
+          ? (Number(payload?.duration) >= 10 ? 10 : 5)
+          : clampInt(payload?.duration, 3, 15, 5)
+        const allowed = modelDef.aspectRatios || []
+        const negative = String(payload?.negativePrompt || payload?.negative_prompt || '').trim().slice(0, 2500)
+        const common = {
+          model: apiModel,
+          mode,
+          duration,
+          aspect_ratio: allowed.includes(aspect) ? aspect : '16:9',
+          ...(negative && id !== 'kling-video-o1' ? { negative_prompt: negative } : {}),
+        }
+
+        if (!isOmni) {
+          if (media.videos.length > 0) throw new Error(`${label} no acepta videos de referencia.`)
+          const first = media.firstFrame || media.images[0] || null
+          if ((media.firstFrame && media.images.length > 0) || media.images.length > 1) {
+            throw new Error(`${label} solo usa primer y último fotograma; para imágenes de referencia usa Kling v3 Omni.`)
+          }
+          const frames = [first, media.lastFrame].filter((u): u is string => !!u)
+          if (id === 'kling-v2-6' && media.lastFrame && mode !== 'pro') {
+            throw new Error('Kling 2.6 necesita 1080p (modo pro) para usar el último fotograma.')
+          }
+          // v2.6: audio only in pro and never with a last frame
+          const audio = wantsAudio(payload, false) && (id !== 'kling-v2-6' || (mode === 'pro' && !media.lastFrame))
+          return {
+            ...common,
+            prompt: prompt.slice(0, 2500),
+            audio,
+            ...(frames.length > 0 ? { image_urls: frames } : {}),
+          }
+        }
+
+        if (media.videos.length > 1) throw new Error(`${label} admite un solo video de referencia.`)
+        // With a "feature" reference video only a first frame may accompany it
+        if (media.videos.length > 0 && (media.lastFrame || media.images.length > (media.firstFrame ? 0 : 1))) {
+          throw new Error(`${label}: con un video de referencia solo se puede usar un primer fotograma.`)
+        }
+        const singleImage = !media.firstFrame && !media.lastFrame && media.images.length === 1
+        const first = media.firstFrame || (singleImage ? media.images[0] : null)
+        const refs = singleImage ? [] : media.images
+        if (id === 'kling-video-o1' && first && refs.length + (media.lastFrame ? 2 : 1) > 2) {
+          throw new Error('Kling O1 no admite fotogramas inicial/final junto con más de 2 imágenes.')
+        }
+        // References first so the composer's @image1… point at the same files
+        const roles = [
+          ...refs.map((url) => ({ url, role: 'reference' })),
+          ...(first ? [{ url: first, role: 'first_frame' }] : []),
+          ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+        ]
+        const audio = id === 'kling-v3-omni' && media.videos.length === 0 && wantsAudio(payload, false)
+        return {
+          ...common,
+          prompt: retagPrompt(prompt, { image: (n) => `<<<image_${n}>>>` }),
+          ...(id === 'kling-v3-omni' ? { audio } : {}),
+          ...(roles.length > 0 ? { image_with_roles: roles } : {}),
+          ...(media.videos.length > 0 ? { video_list: [{ video_url: media.videos[0], refer_type: 'feature', keep_original_sound: 'no' }] } : {}),
+        }
+      }
+
+      case 'kling-3.0-turbo': {
+        // docs.apimart.ai/en/api-reference/videos/kling-3.0-turbo/generation: first_frame_image +
+        // resolution (no mode, last frame, references or audio field); aspect_ratio is t2v only
+        const media = await this.collectMedia(payload)
+        if (media.videos.length > 0 || media.audios.length > 0) throw new Error('Kling 3.0 Turbo no acepta videos ni audios de referencia.')
+        if (media.lastFrame) throw new Error('Kling 3.0 Turbo no admite último fotograma.')
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+        if (images.length > 1) throw new Error('Kling 3.0 Turbo admite una sola imagen (primer fotograma).')
+        if (!prompt && images.length === 0) throw new Error('Kling 3.0 Turbo necesita un prompt.')
+        const allowed = modelDef.aspectRatios || []
+        return {
+          model: apiModel,
+          ...(prompt ? { prompt: prompt.slice(0, 2500) } : {}),
+          resolution: resStr.includes('1080') ? '1080p' : '720p',
+          duration: clampInt(payload?.duration, 3, 15, 5),
+          ...(images[0] ? { first_frame_image: images[0] } : { aspect_ratio: allowed.includes(aspect) ? aspect : '16:9' }),
+        }
+      }
+
+      case 'vidu-q3': {
+        // vidu-q3-pro/generation (viduq3-pro / viduq3-turbo: 0 images t2v, 1 first frame, 2
+        // first + last; aspect ratio only without images) and vidu-q3/generation (viduq3:
+        // reference-to-video only, 1-7 images required, 3-16 s, no audio field)
+        const isRef = modelDef.id === 'vidu-q3'
+        const media = await this.collectMedia(payload)
+        if (media.videos.length > 0 || media.audios.length > 0) throw new Error(`${modelDef.name} no acepta videos ni audios de referencia.`)
+        const allowed = modelDef.aspectRatios || []
+        const aspect_ratio = allowed.includes(aspect) ? aspect : '16:9'
+        const resolution = pickResolution(modelDef, resStr, '720p')
+        const seed = validSeed(payload, 4294967295)
+        if (isRef) {
+          const images = [media.firstFrame, ...media.images, media.lastFrame].filter((u): u is string => !!u)
+          if (images.length === 0) throw new Error('Vidu Q3 (referencias) necesita entre 1 y 7 imágenes; no tiene texto a video.')
+          if (images.length > 7) throw new Error('Vidu Q3 admite como máximo 7 imágenes de referencia.')
+          if (!prompt) throw new Error('Vidu Q3 necesita un prompt.')
+          return {
+            model: apiModel,
+            prompt: prompt.slice(0, 5000),
+            image_urls: images,
+            duration: clampInt(payload?.duration, 3, 16, 5),
+            resolution,
+            aspect_ratio,
+            ...(seed != null ? { seed } : {}),
+          }
+        }
+        if (media.lastFrame && !media.firstFrame) throw new Error(`${modelDef.name}: el último fotograma necesita también un primer fotograma.`)
+        if ((media.firstFrame && media.images.length > 0) || media.images.length > 1) {
+          throw new Error(`${modelDef.name} solo usa primer y último fotograma (sin imágenes de referencia).`)
+        }
+        const frames = [media.firstFrame || media.images[0], media.lastFrame].filter((u): u is string => !!u)
+        if (!prompt && frames.length === 0) throw new Error(`${modelDef.name} necesita un prompt.`)
+        return {
+          model: apiModel,
+          ...(prompt ? { prompt: prompt.slice(0, 2000) } : {}),
+          duration: clampInt(payload?.duration, 1, 16, 5),
+          resolution,
+          audio: wantsAudio(payload, true),
+          ...(frames.length > 0 ? { image_urls: frames } : { aspect_ratio }),
+          ...(seed != null ? { seed } : {}),
+        }
+      }
+
+      case 'grok-video': {
+        // docs.apimart.ai/en/api-reference/videos/grok-imagine/official: base model
+        // "grok-imagine-video", 480p / 720p, 1-15 s; image_urls optional; a video is edited
+        // (video.url, with no other generation fields)
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('Grok Imagine necesita un prompt.')
+        if (media.audios.length > 0) throw new Error('Grok Imagine no acepta audios de referencia.')
+        if (media.lastFrame) throw new Error('Grok Imagine no admite último fotograma.')
+        if (media.videos.length > 1) throw new Error('Grok Imagine edita un solo video.')
+        if (media.videos.length > 0) return { model: apiModel, prompt: prompt.slice(0, 8000), video: { url: media.videos[0] } }
+        const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+        const allowed = modelDef.aspectRatios || []
+        return {
+          model: apiModel,
+          prompt: prompt.slice(0, 8000),
+          duration: clampInt(payload?.duration, 1, 15, 5),
+          resolution: resStr.includes('720') ? '720p' : '480p',
+          aspect_ratio: allowed.includes(aspect) ? aspect : '16:9',
+          ...(images.length > 0 ? { image_urls: images } : {}),
+        }
+      }
+
+      case 'pixverse-v6': {
+        // docs.apimart.ai/en/api-reference/videos/pixverse-v6/generation: `size`, 1-15 s.
+        // One image = image_urls (i2v), first + last frame (5 or 8 s), 2+ images = img_references,
+        // a video = extend_from_task_id of the APIMart Pixverse v6 task that made it.
+        if (!prompt) throw new Error('Pixverse v6 necesita un prompt.')
+        const sources = this.videoSources(payload)
+        const media = await this.collectMedia(payload, { skipVideos: true })
+        if (media.audios.length > 0) throw new Error('Pixverse v6 no acepta audios de referencia.')
+        const allowed = modelDef.aspectRatios || []
+        const size = allowed.includes(aspect) ? aspect : '16:9'
+        const seed = validSeed(payload)
+        const negative = String(payload?.negativePrompt || payload?.negative_prompt || '').trim().slice(0, 2048)
+        const requested = clampInt(payload?.duration, 1, 15, 5)
+        const common = {
+          model: apiModel,
+          prompt: prompt.slice(0, 5000),
+          resolution: pickResolution(modelDef, resStr, '540p'),
+          audio: wantsAudio(payload, false),
+          ...(negative ? { negative_prompt: negative } : {}),
+          ...(seed != null ? { seed } : {}),
+        }
+        if (sources.length > 0) {
+          if (sources.length > 1) throw new Error('Pixverse v6 extiende un solo video.')
+          const jobId = this.findApimartSourceJob(sources[0], ['pixverse-v6'])
+          if (!jobId) throw new Error('Pixverse v6 (APIMart) solo puede extender un video generado con Pixverse v6 en APIMart. Adjunta ese video desde la biblioteca.')
+          return { ...common, duration: requested, extend_from_task_id: jobId }
+        }
+        if (media.lastFrame && !media.firstFrame) throw new Error('Pixverse v6: el último fotograma necesita también un primer fotograma.')
+        if (media.firstFrame && media.lastFrame) {
+          if (media.images.length > 0) throw new Error('Pixverse v6: los fotogramas inicial/final no se pueden combinar con referencias.')
+          return { ...common, duration: requested <= 6 ? 5 : 8, first_frame_image: media.firstFrame, last_frame_image: media.lastFrame }
+        }
+        const first = media.firstFrame || (media.images.length === 1 ? media.images[0] : null)
+        if (first) {
+          if (media.firstFrame && media.images.length > 0) throw new Error('Pixverse v6: el primer fotograma no se puede combinar con imágenes de referencia.')
+          return { ...common, duration: requested, image_urls: [first] }
+        }
+        if (media.images.length > 7) throw new Error('Pixverse v6 admite como máximo 7 imágenes de referencia.')
+        return {
+          ...common,
+          duration: requested,
+          size,
+          ...(media.images.length > 0 ? { img_references: media.images } : {}),
+        }
+      }
+
+      case 'gemini-omni': {
+        // gemini-omni-1.1-flash-ext (omni-flash-ext: duration 4/6/8/10, 1 image frame or 1/3
+        // reference images, one video), gemini-omni-1.1-flash (no duration, first/last frame,
+        // references, one video to edit) and gemini-omni-flash-preview (720p only, 16 images,
+        // one video). Output always has audio; no audio input.
+        const id = modelDef.id
+        const label = modelDef.name
+        const media = await this.collectMedia(payload)
+        if (media.audios.length > 0) throw new Error(`${label} no acepta audios de referencia.`)
+        if (media.videos.length > 1) throw new Error(`${label} admite un solo video.`)
+        const aspect_ratio = aspect === '9:16' ? '9:16' : '16:9'
+        const resolution = pickResolution(modelDef, resStr, '720p')
+
+        if (id === 'gemini-omni-1.1-flash-ext') {
+          if (!prompt) throw new Error(`${label} necesita un prompt.`)
+          if (media.lastFrame) throw new Error(`${label} no admite último fotograma.`)
+          const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+          if (images.length === 2 || images.length > 3) throw new Error(`${label} admite 1 o 3 imágenes (no ${images.length}).`)
+          const requested = clampInt(payload?.duration, 4, 10, 6)
+          const duration = [4, 6, 8, 10].reduce((best, d) => (Math.abs(d - requested) < Math.abs(best - requested) ? d : best), 6)
+          return {
+            model: apiModel,
+            prompt,
+            resolution,
+            aspect_ratio,
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : { duration }),
+            ...(images.length > 0
+              ? { image_urls: images, generation_type: images.length === 1 ? 'frame' : 'reference' }
+              : {}),
+          }
+        }
+
+        if (id === 'gemini-omni-flash-preview') {
+          if (media.lastFrame) throw new Error(`${label} no admite último fotograma.`)
+          const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+          if (images.length > 16) throw new Error(`${label} admite como máximo 16 imágenes.`)
+          if (!prompt && images.length === 0 && media.videos.length === 0) throw new Error(`${label} necesita un prompt.`)
+          return {
+            model: apiModel,
+            ...(prompt ? { prompt } : {}),
+            resolution: '720p',
+            aspect_ratio,
+            ...(images.length > 0 ? { image_urls: images } : {}),
+            ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+          }
+        }
+
+        // gemini-omni-1.1-flash
+        if (media.lastFrame && !media.firstFrame) throw new Error(`${label}: el último fotograma necesita también un primer fotograma.`)
+        if (!prompt && !media.firstFrame && media.images.length === 0 && media.videos.length === 0) throw new Error(`${label} necesita un prompt.`)
+        const common = { model: apiModel, ...(prompt ? { prompt } : {}), resolution, aspect_ratio }
+        if (media.videos.length > 0) {
+          if (!prompt) throw new Error(`${label} necesita un prompt para editar el video.`)
+          return {
+            ...common,
+            video_urls: media.videos,
+            metadata: { task: 'edit' },
+            ...(media.images.length > 0 ? { image_urls: media.images } : {}),
+          }
+        }
+        if (media.firstFrame) {
+          // Frames and references together go through image_with_roles (image_urls would win)
+          if (media.images.length > 0) {
+            return {
+              ...common,
+              image_with_roles: [
+                { url: media.firstFrame, role: 'first_frame' },
+                ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+                ...media.images.map((url) => ({ url, role: 'reference' })),
+              ],
+            }
+          }
+          return {
+            ...common,
+            first_frame_image: media.firstFrame,
+            ...(media.lastFrame ? { last_frame_image: media.lastFrame } : {}),
+          }
+        }
+        return {
+          ...common,
+          // One image is a starting frame; several are subject/style references
+          ...(media.images.length > 0 ? { image_urls: media.images } : {}),
+          ...(media.images.length > 1 ? { metadata: { task: 'reference_to_video' } } : {}),
+        }
       }
 
       default:
@@ -808,6 +1637,10 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     raw.prepare(
       'UPDATE tasks SET status = ?, result_asset_id = ?, completed_at = ?, updated_at = ? WHERE task_id = ?'
     ).run('completed', localAssetId, Date.now(), Date.now(), taskId)
+    // A Seedance 2.5 final: mark its draft as finalized and link the final asset
+    if (taskPayload?.draftSourceTaskId && localAssetId) {
+      updateDraftAssetFlags('apimart', String(taskPayload.draftSourceTaskId), { draftFinalTaskId: taskId, draftFinalAssetId: localAssetId, draftFinalError: null })
+    }
     raw.save()
 
     logRun(raw, taskId, 'completed', 'APIMart task completed successfully', { assetId: localAssetId })
@@ -844,6 +1677,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       raw.prepare('UPDATE tasks SET status = ?, error_message = ?, updated_at = ? WHERE task_id = ?')
         .run('failed', errorMessage, Date.now(), taskId)
       markPlaceholderFailed(taskId, errorMessage)
+      releaseDraftOfFinal('apimart', task, errorMessage)
       this.emit('task:failed', { taskId, error: errorMessage })
     }
     raw.save()
@@ -871,6 +1705,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     const raw = getRawDb()
     raw.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE task_id = ?').run('cancelled', Date.now(), taskId)
     markPlaceholderFailed(taskId, 'Cancelled by user')
+    releaseDraftOfFinal('apimart', raw.prepare('SELECT payload FROM tasks WHERE task_id = ?').get(taskId), 'Cancelled by user')
     raw.save()
     this.processing.delete(taskId)
     this.emit('task:failed', { taskId, error: 'Cancelled by user' })

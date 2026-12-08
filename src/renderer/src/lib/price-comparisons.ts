@@ -59,6 +59,20 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     resolutions: ['480p', '768p', '1080p', '2k', '4k'],
   },
   {
+    id: 'happywan',
+    name: 'HappyWan (Wan 4.0)',
+    kind: 'video',
+    modelIds: ['happywan/video', 'alibaba/happy-wan/text-to-video', 'apimart/happywan', 'machgen/HappyWan/t2v'],
+    resolutions: ['480p', '720p', '1080p'],
+  },
+  {
+    id: 'happywan-prime',
+    name: 'HappyWan Prime',
+    kind: 'video',
+    modelIds: ['happywan/video-prime', 'alibaba/happy-wan/prime/text-to-video', 'apimart/happywan-prime', 'machgen/HappyWan-Prime/t2v'],
+    resolutions: ['480p', '720p', '1080p'],
+  },
+  {
     id: 'kling-4.0',
     name: 'Kling 4.0',
     kind: 'video',
@@ -123,14 +137,14 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     id: 'gpt-image-2.6-flare',
     name: 'GPT Image 2.6 Flare',
     kind: 'image',
-    modelIds: ['gpt-image-2-6/flare-text-to-image', 'openai/gpt-image-2.6/flare/text-to-image', 'openai/gpt-image-2.6-flare'],
+    modelIds: ['gpt-image-2-6/flare-text-to-image', 'openai/gpt-image-2.6/flare/text-to-image', 'openai/gpt-image-2.6-flare', 'apimart/gpt-image-2.6-flare'],
     resolutions: ['1k', '2k', '4k'],
   },
   {
     id: 'gpt-image-2.6-sunburst',
     name: 'GPT Image 2.6 Sunburst',
     kind: 'image',
-    modelIds: ['gpt-image-2-6/sunburst-text-to-image', 'openai/gpt-image-2.6/sunburst/text-to-image', 'openai/gpt-image-2.6-sunburst'],
+    modelIds: ['gpt-image-2-6/sunburst-text-to-image', 'openai/gpt-image-2.6/sunburst/text-to-image', 'openai/gpt-image-2.6-sunburst', 'apimart/gpt-image-2.6-sunburst'],
     resolutions: ['1k', '2k', '4k'],
   },
   {

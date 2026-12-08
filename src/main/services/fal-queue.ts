@@ -223,6 +223,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       // Remaining images, in order, are keyframes between the start and end frames
       const frames = firstFrame ? images : images.slice(1)
       input.start_image_url = firstFrame || images[0]
+      if (!input.start_image_url) throw new Error('Kling 4.0 necesita un primer fotograma o una imagen de inicio; el último fotograma solo no basta.')
       if (frames.length) input.middle_image_urls = frames.slice(0, 8)
       if (lastFrame) input.end_image_url = lastFrame
       return input
@@ -288,6 +289,63 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       input.aspect_ratio = aspectRatio
     } else {
       input.aspect_ratio = aspectRatio
+    }
+    return input
+  }
+
+  /**
+   * HappyWan / HappyWan Prime (Wan 4.0) on fal, five endpoints with one schema per mode:
+   * text-to-video; image-to-video (first frame, last frame or both); reference-to-video (up to 50
+   * images, 10 videos, 10 audios, cited as "Image 1" / "Video 1" / "Audio 1"); edit-video (the
+   * first video is the source, output follows its length) and extend-video (returns only the new
+   * segment). 2–45 s, videos total ≤ 45 s.
+   */
+  private buildHappyWanInput(payload: any): Record<string, any> {
+    const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
+    const endpoint = String(payload.model).split('/').pop()
+    const prompt = String(payload.prompt || '').trim()
+    if (!prompt) throw new Error('HappyWan necesita un prompt.')
+    const res = String(payload.resolution || '720p').toLowerCase()
+    const input: Record<string, any> = {
+      prompt,
+      resolution: ['480p', '720p', '1080p'].includes(res) ? res : '720p',
+    }
+    const duration = Math.min(45, Math.max(2, Math.round(Number(payload.duration) || 5)))
+    const ratio = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(payload.aspectRatio) ? payload.aspectRatio : 'adaptive'
+    const audio = payload.sound !== false && payload.sound !== 'off'
+
+    if (endpoint === 'edit-video' || endpoint === 'extend-video') {
+      const label = endpoint === 'edit-video' ? 'Edit' : 'Extend'
+      if (!videos[0]) throw new Error(`HappyWan ${label} necesita un video de origen.`)
+      input.video_url = videos[0]
+      if (videos.length > 1) input.reference_video_urls = videos.slice(1, 10)
+      if (endpoint === 'edit-video') {
+        // Output length and ratio follow the source
+        if (images.length) input.reference_image_urls = images.slice(0, 50)
+        if (audios.length) input.reference_audio_urls = audios.slice(0, 10)
+      } else {
+        input.duration = duration
+      }
+      input.audio = audio
+      return input
+    }
+
+    input.duration = duration
+    input.audio = audio
+    if (endpoint === 'image-to-video') {
+      const start = firstFrame || (lastFrame ? undefined : images[0])
+      if (!start && !lastFrame) throw new Error('HappyWan I2V necesita un primer o un último fotograma.')
+      if (start) input.start_image_url = start
+      if (lastFrame) input.end_image_url = lastFrame
+      input.aspect_ratio = ratio
+    } else if (endpoint === 'reference-to-video') {
+      if (images.length) input.reference_image_urls = images.slice(0, 50)
+      if (videos.length) input.reference_video_urls = videos.slice(0, 10)
+      if (audios.length) input.reference_audio_urls = audios.slice(0, 10)
+      input.aspect_ratio = ratio
+    } else {
+      // Text-to-video: "adaptive" has no media to follow
+      input.aspect_ratio = ratio === 'adaptive' ? '16:9' : ratio
     }
     return input
   }
@@ -424,6 +482,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     if (String(payload.model || '').startsWith('blackforestlabs/flux-3-max/')) return this.buildFlux3MaxInput(payload)
     if (String(payload.model || '').startsWith('kling/v4/')) return this.buildKlingV4Input(payload)
     if (String(payload.model || '').startsWith('bytedance/seedance-2.5/us/')) return this.buildSeedance25Input(payload)
+    if (String(payload.model || '').startsWith('alibaba/happy-wan/')) return this.buildHappyWanInput(payload)
     if (String(payload.model || '').startsWith('alibaba/wan-3.0/')) return this.buildWan3Input(payload)
     const isTextToVideo = payload.model?.includes('text-to-video')
 
