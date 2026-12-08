@@ -2,6 +2,7 @@ import type { OpenfieldApiClient } from '../client'
 import type { GenerateImageParams } from '../types'
 import { uploadFileBase64 } from './upload'
 import { createTask } from './create-task'
+import { gpt26Input, gpt26RefRole, isGpt26Economy, type Gpt26RefRole } from './gpt-image-2-6'
 
 /**
  * Image generation: builds the per-model input payload (text-to-image,
@@ -87,6 +88,7 @@ export async function generateImage(client: OpenfieldApiClient, params: Generate
     prompt: params.prompt,
     aspect_ratio: ar,
   }
+  const gpt26Roles: Partial<Record<Gpt26RefRole, string>> = {}
 
   if (isSeedream) {
     const validAspectRatios = ['1:1', '16:9', '21:9', '2:3', '3:2', '3:4', '4:3', '9:16']
@@ -102,12 +104,13 @@ export async function generateImage(client: OpenfieldApiClient, params: Generate
     input.resolution = (res === '2K' || res === '4K') ? '2K' : '1K'
   } else if (isGpt26) {
     // Strict schemas (no extra fields). Economy is 1K only, with no resolution field and fewer ratios.
-    const isEconomy = model.startsWith('gpt-image-2-6/economy-')
+    const isEconomy = isGpt26Economy(model)
     const validAspectRatios = isEconomy
       ? ['auto', '1:1', '16:9', '9:16', '3:2', '2:3', '21:9', '4:3']
       : ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3']
     input.aspect_ratio = validAspectRatios.includes(ar) ? ar : 'auto'
     if (!isEconomy) input.resolution = (res === '2K' || res === '4K') ? res : '1K'
+    gpt26Input(model, params) // fail on invalid options before uploading references; applied below
   } else if (isFlux3Klein) {
     // Edit adds "auto" (matches the first input image)
     const validAspectRatios = ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', '9:21']
@@ -138,12 +141,19 @@ export async function generateImage(client: OpenfieldApiClient, params: Generate
     console.log('[OF] Uploading', params.imageRefs.length, 'reference images')
     const urls: string[] = []
     for (const ref of params.imageRefs) {
-      if ((ref as any).url && typeof (ref as any).url === 'string' && (ref as any).url.startsWith('http')) {
-        urls.push((ref as any).url)
+      // GPT Image 2.6: a reference tagged mask / markup goes to its own field, not input_urls
+      const role = isGpt26 ? gpt26RefRole(ref.refType) : null
+      if (role && isGpt26Economy(model)) throw new Error('GPT Image 2.6 Economy no admite máscara ni markup: usa Flare o Sunburst.')
+      if (role && gpt26Roles[role]) throw new Error(`GPT Image 2.6: solo se puede adjuntar una imagen como ${role}.`)
+      let url: string | null = null
+      if (ref.url && typeof ref.url === 'string' && ref.url.startsWith('http')) {
+        url = ref.url
       } else if (ref.base64) {
-        const url = await uploadFileBase64(client, ref.base64, ref.mime)
-        if (url) urls.push(url)
+        url = await uploadFileBase64(client, ref.base64, ref.mime)
       }
+      if (!url) continue
+      if (role) gpt26Roles[role] = url
+      else urls.push(url)
     }
     if (urls.length > 0) input[imageKey] = urls
   } else if (params.imageBase64) {
@@ -178,6 +188,21 @@ export async function generateImage(client: OpenfieldApiClient, params: Generate
   if (isGpt26 && model.endsWith('-image-to-image')) {
     if (!input.input_urls || input.input_urls.length === 0) model = model.replace(/-image-to-image$/, '-text-to-image')
     else input.input_urls = input.input_urls.slice(0, 16)
+  }
+  if (isGpt26) {
+    // Optional fields once the variant is final (text-to-image and image-to-image accept different sets)
+    Object.assign(input, gpt26Input(model, params))
+    if (gpt26Roles.mask || gpt26Roles.markup) {
+      if (!model.endsWith('-image-to-image')) {
+        throw new Error('GPT Image 2.6: la máscara o el markup necesitan una imagen base (la primera referencia).')
+      }
+      if (gpt26Roles.mask && gpt26Roles.markup) throw new Error('GPT Image 2.6: la máscara y el markup no se pueden usar juntos.')
+      if (gpt26Roles.mask && (input.output_format === 'gif' || input.output_format === 'svg')) {
+        throw new Error('GPT Image 2.6: la máscara no funciona con salida GIF ni SVG.')
+      }
+      if (gpt26Roles.mask) input.mask_url = gpt26Roles.mask
+      if (gpt26Roles.markup) input.markup = gpt26Roles.markup
+    }
   }
 
   console.log('[OF] createTask:', model, JSON.stringify(input).substring(0, 250))

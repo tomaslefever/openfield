@@ -81,6 +81,7 @@ const electronAPI = {
     cancelTask: (taskId: string) => ipcRenderer.invoke('apimart:task:cancel', taskId),
     models: () => ipcRenderer.invoke('apimart:models:list'),
     account: () => ipcRenderer.invoke('apimart:account'),
+    finalizeDraft: (assetId: string, resolution?: '1080p' | '4k') => ipcRenderer.invoke('apimart:finalizeDraft', assetId, resolution),
   },
   kling: {
     generate: (params: any) => ipcRenderer.invoke('kling:generate', params),

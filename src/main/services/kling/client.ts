@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises'
 import * as syncFs from 'fs'
+import { isJpegOrPng, toJpegOrPng } from '../image-format'
 import type {
   KlingImageToVideoRequest,
   KlingOmniVideoRequest,
@@ -79,19 +80,27 @@ export class KlingApiClient {
 
   /**
    * Image input as Kling accepts it: a public URL as is, anything else as raw base64
-   * (no data: prefix). Accepts URLs, data URIs, raw base64 and local file paths.
+   * (no data: prefix). Accepts URLs, data URIs, raw base64 and local file paths. Kling takes
+   * only JPG/PNG, so WebP, AVIF and other local images are converted to PNG first.
    */
   async toImageInput(source: string): Promise<string> {
     const trimmed = source.trim()
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed
-    if (trimmed.startsWith('data:')) return trimmed.replace(/^data:[^;]+;base64,/s, '')
+    const asJpegOrPng = async (buf: Buffer) => isJpegOrPng(buf) ? buf : (await toJpegOrPng(buf)).buffer
+    if (trimmed.startsWith('data:')) {
+      const b64 = trimmed.replace(/^data:[^;]+;base64,/s, '')
+      const buf = Buffer.from(b64, 'base64')
+      return isJpegOrPng(buf) ? b64 : (await asJpegOrPng(buf)).toString('base64')
+    }
     const filePath = trimmed.startsWith('file://')
       ? decodeURIComponent(trimmed.replace(/^file:\/\/\/?/, '')).replace(/^\/([a-zA-Z]:)/, '$1')
       : trimmed
     if (filePath.length < 1024 && syncFs.existsSync(filePath) && syncFs.statSync(filePath).isFile()) {
-      return (await fs.readFile(filePath)).toString('base64')
+      return (await asJpegOrPng(await fs.readFile(filePath))).toString('base64')
     }
-    return trimmed
+    // Raw base64
+    const buf = Buffer.from(trimmed, 'base64')
+    return buf.length === 0 || isJpegOrPng(buf) ? trimmed : (await asJpegOrPng(buf)).toString('base64')
   }
 
   async downloadAsset(url: string): Promise<Buffer> {

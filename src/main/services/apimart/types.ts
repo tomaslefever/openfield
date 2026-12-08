@@ -108,17 +108,38 @@ export interface ApimartUploadResponse {
 }
 
 /**
- * Per-model request builder used by apimart-queue. Models without a builder use
- * the legacy generic payload (model/prompt/mode/duration/aspect_ratio/audio/image_urls).
+ * Per-model request builder used by apimart-queue. Every catalog model has one; only the
+ * fields documented on that model's docs.apimart.ai page are sent.
  */
 export type ApimartRequestBuilder =
-  | 'kling-v4'
-  | 'vidu-q4'
-  | 'veo-official'
-  | 'minimax-h3-max'
+  // Images
+  | 'image-basic'
+  | 'grok-image'
   | 'flux-3'
   | 'nano-banana-2.1'
   | 'gpt-image-2.6'
+  // Video
+  | 'kling-v4'
+  | 'vidu-q4'
+  | 'veo-official'
+  | 'minimax-h3'
+  | 'seedance-2.0'
+  | 'seedance-2.5'
+  | 'magi-2'
+  | 'hailuo'
+  | 'flux-3-video'
+  | 'skyreels-v4'
+  | 'happyhorse'
+  | 'wan3.0'
+  | 'happywan'
+  | 'wan2.7'
+  | 'kling-classic'
+  | 'kling-3.0-turbo'
+  | 'vidu-q3'
+  | 'grok-video'
+  | 'pixverse-v6'
+  | 'gemini-omni'
+  // Audio
   | 'flowmusic'
 
 export interface ApimartModelDef {
@@ -139,14 +160,20 @@ export interface ApimartModelDef {
     cost: number
     /** Per-second rate charged for input video seconds (edit / reference with video). */
     costWithVideoInput?: number
+    /** Per-second rate added for each input video second, on top of `cost` × output seconds (HappyWan). */
+    inputVideoCost?: number
     /** Per-second rate when native audio is generated, if it differs from `cost`. */
     costWithAudio?: number
   }[]
   unit: 'img' | 's' | 'video'
   /** Model id sent to the API when it differs from `id` (e.g. Flow Music: id 'flowmusic-lyria-3.5', api 'flowmusic'). */
   apiModel?: string
-  /** Flow Music `version` field. */
+  /** Flow Music `version` field; GPT Image 2.5 Ext `version` (flare / sunburst). */
   apiVersion?: string
+  /** Reference images the model accepts (image-basic builder). */
+  maxImages?: number
+  /** Image models whose `size: "auto"` is only valid with input images (Seedream 4.5 / 5.0 Lite). */
+  autoNeedsImages?: boolean
   builder?: ApimartRequestBuilder
 }
 

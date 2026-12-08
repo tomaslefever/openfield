@@ -11,6 +11,7 @@ import { persistMediaToAssets } from './media-persist'
 import { MachgenApiClient, getMachgenModel, type MachgenTaskInput, type MachgenTaskStatusResponse } from './machgen'
 import { registerRecoverableProvider, readApiKey, RemoteJobFailedError, forgetFailedJob, markPlaceholderFailed, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { resolveAssetFileForUpload, prepareUploadFile } from './asset-file'
+import { updateDraftAssetFlags } from './draft-final'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -55,19 +56,7 @@ function pickClosestAllowedSize(sizes: [number, number][], aspectRatio: string |
  * never finalized twice. `sourceTaskId` is the draft's MachGen task id.
  */
 export function updateDraftAssetParams(sourceTaskId: string, patch: Record<string, any>) {
-  try {
-    const raw = getRawDb()
-    const draftTask = raw.prepare("SELECT task_id FROM tasks WHERE provider = 'machgen' AND (request_id = ? OR external_id = ?) LIMIT 1").get(sourceTaskId, sourceTaskId) as any
-    if (!draftTask?.taskId) return
-    const asset = raw.prepare('SELECT id, parameters FROM assets WHERE task_id = ? ORDER BY created_at ASC LIMIT 1').get(draftTask.taskId) as any
-    if (!asset) return
-    let params: any = {}
-    try { params = JSON.parse(asset.parameters || '{}') } catch {}
-    raw.prepare('UPDATE assets SET parameters = ?, updated_at = ? WHERE id = ?')
-      .run(JSON.stringify({ ...params, ...patch }), Date.now(), asset.id)
-  } catch (err: any) {
-    console.warn('[MachgenQueue] Could not update draft asset:', err?.message)
-  }
+  updateDraftAssetFlags('machgen', sourceTaskId, patch)
 }
 
 /** A final that failed or was cancelled: release its draft so the final can be retried. */
@@ -99,7 +88,9 @@ function machgenTaskCostCredits(model: ReturnType<typeof getMachgenModel>, meta:
     const videoRefs: any[] = Array.isArray(payload?.videoRefs) ? payload.videoRefs : []
     const inputSecs = videoRefs.reduce((s, v) => s + (Number(v?.duration) || 0), 0)
     if (secs > 0 && videoRefs.length > 0 && price.costPerSecWithVideoInput != null) {
-      dollars = price.costPerSecWithVideoInput * (secs + inputSecs)
+      // machgen.ai/pricing: input + output seconds, at least 5/3 × the output, rounded up
+      const billedSecs = Math.max(Math.ceil(secs + inputSecs), Math.ceil(secs * 5 / 3))
+      dollars = price.costPerSecWithVideoInput * billedSecs
     } else if (secs > 0) dollars = price.costPerSec * secs
   } else if (price.cost != null) {
     dollars = price.cost

@@ -1,7 +1,7 @@
 import type { IpcContext } from './context'
 import { getActiveWorkspaceId } from '../services/workspace-service'
 import { reconcileAllProviders, getProviderQueue } from '../services/task-recovery'
-import { updateDraftAssetParams } from '../services/machgen-queue'
+import { updateDraftAssetFlags } from '../services/draft-final'
 import { notifyAssetsChanged } from './assets'
 
 export function registerTasksHandlers({ raw, handle }: IpcContext) {
@@ -50,8 +50,8 @@ export function registerTasksHandlers({ raw, handle }: IpcContext) {
 
     const newTaskId = await queue.enqueue(task.type, payload)
     // Retrying a draft's 1080p final: the draft now points at the new attempt
-    if (task.provider === 'machgen' && payload.draftSourceTaskId) {
-      updateDraftAssetParams(String(payload.draftSourceTaskId), { draftFinalTaskId: newTaskId, draftFinalAssetId: null, draftFinalError: null })
+    if ((task.provider === 'machgen' || task.provider === 'apimart') && payload.draftSourceTaskId) {
+      updateDraftAssetFlags(task.provider, String(payload.draftSourceTaskId), { draftFinalTaskId: newTaskId, draftFinalAssetId: null, draftFinalError: null })
     }
     raw.prepare('DELETE FROM assets WHERE id = ?').run(assetId)
     notifyAssetsChanged()

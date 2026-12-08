@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Sparkles, Settings2, X, Wand2, RotateCcw, ChevronDown, ChevronUp, Coins, Upload, Video, Image as ImageIcon, Plus, Music, AlertCircle, AlertTriangle, ArrowLeftRight, UserCircle, User, Mountain, Box, Check, Camera, Library, Maximize2, Minimize2, Shapes, Scale } from 'lucide-react'
 import { StreamDuration } from './StreamDuration'
 import { AiInfluencerControls, DEFAULT_AI_INFLUENCER_OPTS, type AiInfluencerOpts } from './AiInfluencerControls'
+import { Gpt26Controls, DEFAULT_GPT26_OPTS, DEFAULT_GPT26_APIMART_OPTS, gpt26Payload, gpt26OptsFromParams, type Gpt26Opts, type Gpt26RefRole } from './Gpt26Controls'
 import { useElementsStore, type ElementKind, type StudioElement, KIND_CONFIG } from '../stores/elements-store'
 import { useShortDramaStore } from '../stores/short-drama-store'
 import { useAppStore } from '../stores/app-store'
@@ -13,7 +14,7 @@ import { ImageLibraryPicker } from './ImageLibraryPicker'
 import {
   IMAGE_MODELS, VIDEO_MODELS, AUDIO_MODELS, PIXVERSE_T2V_PRICES, PIXVERSE_REF_PRICES,
   calcCost, calcVideoCost, type ModelPricing, cleanModelName, findModelById, SEEDANCE_DRAFT_RES,
-  pVideo2Variant,
+  pVideo2Variant, isHappyWanModel,
 } from '../lib/models'
 import { useProvidersStore, isModelConfigured, PROVIDER_DEFS, hasAnyConfiguredProvider, type ProviderId } from '../stores/providers-store'
 import { srcUrl } from '../services/file-url'
@@ -74,6 +75,14 @@ export interface PromptComposerHandle {
     voice?: string
     voiceLanguage?: string
     draft?: boolean
+    /** GPT Image 2.6 (KIE) output options */
+    outputFormat?: string
+    background?: string
+    complexity?: string
+    outputCompression?: number
+    frameCount?: number | string
+    frameDurationMs?: number
+    svgModel?: string
   }): void
   addRefs(newRefs: { base64: string; mime: string; name?: string; refType?: string; duration?: number; assetId?: string }[]): void
   addAssets?(assets: any[]): Promise<void>
@@ -123,6 +132,14 @@ interface PromptComposerProps {
     keepAudio?: boolean
     /** Topaz upscale engine (MachGen); omitted = tier default */
     upscaleEngine?: string
+    /** GPT Image 2.6 (KIE) output options */
+    outputFormat?: string
+    background?: string
+    complexity?: string
+    outputCompression?: number
+    frameCount?: number | string
+    frameDurationMs?: number
+    svgModel?: string
   }) => void
   mode?: 'image' | 'video' | 'audio'
   onModeChange?: (mode: 'image' | 'video') => void
@@ -544,6 +561,8 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const [msEnhancePrompt, setMsEnhancePrompt] = useState<boolean>(true)
   const [msQuality, setMsQuality] = useState<'low' | 'medium' | 'high'>('high')
   const [msModeration, setMsModeration] = useState<'auto' | 'low'>('auto')
+  const [gpt26Opts, setGpt26Opts] = useState<Gpt26Opts>(DEFAULT_GPT26_OPTS)
+  const [gpt26ApimartOpts, setGpt26ApimartOpts] = useState<Gpt26Opts>(DEFAULT_GPT26_APIMART_OPTS)
   const [msPresetsList, setMsPresetsList] = useState<{ id: string; name: string; type: string }[]>([])
   const [msLoadingPresets, setMsLoadingPresets] = useState<boolean>(false)
   const [msPresetsLoaded, setMsPresetsLoaded] = useState<boolean>(false)
@@ -867,6 +886,32 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   )
   // AI Influencer: fixed 2K 16:9 character sheet driven by a trait catalog (prompt = brief)
   const isAiInfluencer = isHiggsfield && currentModel.t2iId === 'higgsfield/ai-influencer'
+  // GPT Image 2.6 on KIE: Flare / Sunburst take every option, Economy only background and PNG/GIF
+  const gpt26Variant = mode === 'image' && (!currentModel.provider || currentModel.provider === 'kie') && currentModel.t2iId?.startsWith('gpt-image-2-6/')
+    ? (currentModel.t2iId.startsWith('gpt-image-2-6/economy-') ? 'economy' as const : 'full' as const)
+    // GPT Image 2.6 on APIMart: quality and complexity only
+    : mode === 'image' && currentModel.provider === 'apimart' && currentModel.t2iId?.startsWith('apimart/gpt-image-2.6-')
+      ? 'apimart' as const
+      : null
+  // APIMart keeps its own options (default quality high) so KIE's medium default does not leak in
+  const gpt26Value = gpt26Variant === 'apimart' ? gpt26ApimartOpts : gpt26Opts
+  const setGpt26Value = gpt26Variant === 'apimart' ? setGpt26ApimartOpts : setGpt26Opts
+  // Mask / markup is a role on one attached image (its refType); Image 1 stays the image to edit
+  const gpt26ImageRefs = refs.filter(r => r.mime.startsWith('image/'))
+  const gpt26RefRole = (() => {
+    const i = gpt26ImageRefs.findIndex(r => r.refType === 'mask' || r.refType === 'markup')
+    return i >= 1 ? { image: i + 1, role: gpt26ImageRefs[i].refType as Gpt26RefRole } : null
+  })()
+  const setGpt26RefRole = (next: { image: number; role: Gpt26RefRole } | null) => {
+    let n = 0
+    setRefs(prev => prev.map(r => {
+      if (!r.mime.startsWith('image/')) return r
+      n++
+      const isRole = r.refType === 'mask' || r.refType === 'markup'
+      if (next && n === next.image) return { ...r, refType: next.role }
+      return isRole ? { ...r, refType: 'image' } : r
+    }))
+  }
   // Genjutsu Motion Transfer (and Light): one source video + 1–8 image refs; length and cost follow the video
   const isMotionTransfer = isHiggsfield && /genjutsu(-light)?\/motion-transfer/.test(currentModel.t2vId || '')
 
@@ -913,6 +958,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isFlux3Max = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3-max/')
   const isFalSeedance25 = !!currentModel.t2vId?.startsWith('bytedance/seedance-2.5/us/')
   const isFalWan3 = currentModel.provider === 'fal' && !!currentModel.t2vId?.startsWith('alibaba/wan-3.0/')
+  // HappyWan (Wan 4.0) on any provider; on fal it has one endpoint per mode
+  const isHappyWan = mode === 'video' && isHappyWanModel(currentModel)
+  const isFalHappyWan = isHappyWan && currentModel.provider === 'fal'
   // Kling 4.0 on KIE and fal: separate keyframe/image and reference endpoints behind one model
   const isKling4Routed = !!(currentModel.t2vId?.startsWith('kling-4.0/') || currentModel.t2vId?.startsWith('kling/v4/'))
   // Vidu Q4 on KIE: no text-to-video; FF or one image → image-to-video, 2+ images or audio → references
@@ -1053,6 +1101,14 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (imageBase64 || hasImageRef || hasVideoRef || refs.length > 0 || imageRefEntries.some(e => e.base64)) return currentModel.refId || ''
       return currentModel.t2vId || ''
     }
+    if (isFalHappyWan) {
+      // Edit / Extend entries have a single endpoint
+      if (currentModel.t2vId === currentModel.refId) return currentModel.t2vId || ''
+      // FF/LF → image-to-video; any image, video or audio → references; else text
+      if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
+      if (imageBase64 || hasImageRef || hasVideoRef || refs.length > 0 || imageRefEntries.some(e => e.base64)) return currentModel.refId || ''
+      return currentModel.t2vId || ''
+    }
     if (isFalWan3) {
       // fal Wan 3.0: FF/LF or an image → image-to-video (start frame), else text-to-video
       if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
@@ -1179,8 +1235,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isFal = currentModel.provider === 'fal'
   const isMachgen = currentModel.provider === 'machgen'
   const isMachgenSeedance25 = isMachgen && mode === 'video' && !!currentModel.t2vId?.startsWith('machgen/Seedance-2.5/')
-  // Seedance 2.5 (MachGen) image-to-video keeps the frame's own framing: the API only accepts 'adaptive'
-  const isSeedance25FrameLocked = isMachgenSeedance25 && isFFLF && !!(firstFrameBase64 || firstFrameUrl || lastFrameBase64 || lastFrameUrl)
+  // Seedance 2.5 (MachGen) image-to-video keeps the frame's own framing: the API only accepts 'adaptive'.
+  // Same on APIMart, unless a video/audio ref turns the frames into reference images.
+  const isApimartSeedance25 = mode === 'video' && currentModel.t2vId === 'apimart/seedance-2-5'
+  const isSeedance25FrameLocked = (isMachgenSeedance25 || (isApimartSeedance25 && !refs.some(r => r.mime.startsWith('video/') || r.mime.startsWith('audio/'))))
+    && isFFLF && !!(firstFrameBase64 || firstFrameUrl || lastFrameBase64 || lastFrameUrl)
   // Topaz upscalers (MachGen): only the source media and the engine matter. Aspect ratio, enhance,
   // FF, sound and camera do not apply; video ones also take no resolution (output height is fixed)
   const isTopaz = isMachgen && currentModel.category === 'Topaz'
@@ -1198,7 +1257,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }, [refs, currentModel.maxVideoRefs, currentModel.name])
   // "Draft 480p" in the resolution menu: a 480p sample; the 1080p final is generated later from the asset
   // KIE Seedance 2.5 offers the same draft (bytedance/seedance-2-5 with draft: true)
-  const isSeedanceDraftRes = (isMachgenSeedance25 || (mode === 'video' && currentModel.t2vId === 'bytedance/seedance-2-5')) && resolution === SEEDANCE_DRAFT_RES
+  const isSeedanceDraftRes = (isMachgenSeedance25 || isApimartSeedance25 || (mode === 'video' && currentModel.t2vId === 'bytedance/seedance-2-5')) && resolution === SEEDANCE_DRAFT_RES
   const isMachgenWan = isMachgen && !!currentModel.t2vId?.includes('Wan2.2-A14B')
   // FPS selector only when the model really offers more than one frame rate
   const fpsChoices = currentModel.fpsOptions || []
@@ -1242,8 +1301,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
 
   useEffect(() => {
     if (currentModel.fpsOptions?.length) setFps(currentModel.fpsOptions[0])
-    if (isMachgen) setSoundEnabled(true)
-  }, [isMachgen, currentModel.name, currentModel.fpsOptions])
+    // MachGen and HappyWan generate native audio at no extra cost: on by default
+    if (isMachgen || isHappyWan) setSoundEnabled(true)
+  }, [isMachgen, isHappyWan, currentModel.name, currentModel.fpsOptions])
 
   // Reset parameters when switching Higgsfield models
   useEffect(() => {
@@ -1284,11 +1344,14 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }, [seedanceMode])
 
   useEffect(() => { lastFrameRef.current = lastFrameBase64 }, [lastFrameBase64])
-  const effectiveResolution = (soundEnabled && isKling && !isHiggsfield && resolution !== '4k') ? resolution + '-audio' : (soundEnabled && (isPixverseV6 || isPixverseV6Max)) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId?.startsWith('apimart/veo3.1-')) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId === 'kwaivgi/kling-v3-video' && resolution !== '4K') ? resolution + '-audio' : resolution
+  const effectiveResolution = (soundEnabled && isKling && !isHiggsfield && resolution !== '4k') ? resolution + '-audio' : (soundEnabled && (isPixverseV6 || isPixverseV6Max)) ? resolution + '-audio' : (soundEnabled && currentModel.provider === 'apimart' && currentModel.prices.some(p => p.resolution === resolution + '-audio')) ? resolution + '-audio' : (soundEnabled && currentModel.t2vId === 'kwaivgi/kling-v3-video' && resolution !== '4K') ? resolution + '-audio' : resolution
   // PixVerse V6 routes to a single model: use the price table of the routed mode
   const activeModelId = getActiveModelId()
   const activePixversePrices = isPixverseV6 ? (activeModelId === 'pixverse-v6/reference-to-video' ? PIXVERSE_REF_PRICES : PIXVERSE_T2V_PRICES) : undefined
   const costModel = activePixversePrices ? { ...currentModel, prices: activePixversePrices } : currentModel
+  // Kling 4.0 on KIE/fal: the keyframe/image endpoints take no video, so a reference video that
+  // routing leaves out (a first/last frame wins) is neither sent nor billed
+  const kling4DropsVideo = isKling4Routed && activeModelId !== currentModel.refId
   // Single source of truth for cost (models + formulas live in lib/models):
   // unit price × resolved duration + model-specific surcharges (MiniMax H3 video input / images, etc.)
   const { perUnitCredits, totalCredits, perUnitDollars, totalDollars } = calcVideoCost(costModel, {
@@ -1299,10 +1362,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     wordCount: prompt.trim().split(/\s+/).filter(Boolean).length,
     multiSceneSeconds: multiShots && isKling30 ? multiPrompt.map(x => x.duration) : undefined,
     imageCount: refs.filter(r => r.mime.startsWith('image/')).length,
-    inputVideoSeconds: refs.filter(r => r.mime.startsWith('video/')).reduce((s, r) => s + (r.duration || 0), 0),
+    inputVideoSeconds: kling4DropsVideo ? 0 : refs.filter(r => r.mime.startsWith('video/')).reduce((s, r) => s + (r.duration || 0), 0),
     batchSize,
     draft: isPVideo && pVideoDraft,
     pvMode: isPVideo2Pro ? pVideoProMode : undefined,
+    quality: gpt26Variant === 'full' || gpt26Variant === 'apimart' ? gpt26Value.quality : undefined,
   })
 
   // Grok Imagine i2v with a single image: the output ratio follows the image (API behavior),
@@ -1878,6 +1942,15 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (params.moderation && (params.moderation === 'auto' || params.moderation === 'low')) {
         setMsModeration(params.moderation as any)
       }
+      // GPT Image 2.6 (KIE): the generation's options, KIE defaults for the rest
+      if (String(params.model || '').startsWith('gpt-image-2-6/')) {
+        setGpt26Opts({ ...DEFAULT_GPT26_OPTS, ...gpt26OptsFromParams(params) })
+      }
+      // GPT Image 2.6 (APIMart): quality / complexity; older runs without them went out at high
+      if (String(params.model || '').startsWith('apimart/gpt-image-2.6-')) {
+        const restored = gpt26OptsFromParams(params)
+        setGpt26ApimartOpts({ ...DEFAULT_GPT26_APIMART_OPTS, ...restored, ...(restored.quality === 'auto' ? { quality: 'high' } : {}) })
+      }
       if (params.influencer && typeof params.influencer === 'object') {
         setInfluencerOpts({ ...DEFAULT_AI_INFLUENCER_OPTS, ...params.influencer })
       }
@@ -1894,7 +1967,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       const hasImageRefs = !!params.imageBase64 || imageRefs.length > 0
       const isFFLFMode = hasFF || hasLF
 
-      const newRefs: { base64: string; mime: string; duration?: number; assetId?: string }[] = []
+      const newRefs: { base64: string; mime: string; duration?: number; assetId?: string; refType?: string }[] = []
+      // GPT Image 2.6 mask / markup roles survive a Recreate
+      const roleOf = (ir: { refType?: string }) => (ir.refType === 'mask' || ir.refType === 'markup' ? { refType: ir.refType } : {})
 
       if (isFFLFMode) {
         setSeedanceMode('fflf')
@@ -1902,11 +1977,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
         if (hasLF) { setLastFrameBase64(params.lastFrameBase64!); lastFrameRef.current = params.lastFrameBase64! }
         if (hasImageRefs) {
           if (params.imageBase64) newRefs.push({ base64: params.imageBase64, mime: params.imageMime || 'image/png', assetId: params.imageAssetId })
-          for (const ir of imageRefs) newRefs.push({ base64: ir.base64, mime: ir.mime || 'image/png', assetId: ir.assetId })
+          for (const ir of imageRefs) newRefs.push({ base64: ir.base64, mime: ir.mime || 'image/png', assetId: ir.assetId, ...roleOf(ir) })
         }
       } else {
         if (params.imageBase64) newRefs.push({ base64: params.imageBase64, mime: params.imageMime || 'image/png', assetId: params.imageAssetId })
-        for (const ir of imageRefs) newRefs.push({ base64: ir.base64, mime: ir.mime || 'image/png', assetId: ir.assetId })
+        for (const ir of imageRefs) newRefs.push({ base64: ir.base64, mime: ir.mime || 'image/png', assetId: ir.assetId, ...roleOf(ir) })
       }
 
       if (params.videoRefs) {
@@ -2007,7 +2082,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     lastFrameRef.current = null
     setMultiShots(false)
     setMultiPrompt([])
-    setSoundEnabled(isMachgen)
+    setSoundEnabled(isMachgen || isHappyWan)
     setShowRefsModal(false)
     setImageRefEntries([])
   }
@@ -2106,6 +2181,10 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     let finalImageRefs: Array<{ base64: string; mime: string; name?: string; refType?: string; url?: string; assetId?: string }> = showRefsModal && imageRefEntries.length > 0
       ? imageRefEntries.filter(e => e.base64).map(e => ({ base64: e.base64!, mime: e.mime || 'image/png', name: e.name, refType: e.type }))
       : imageRefItems.map(r => ({ base64: r.base64 || '', mime: r.mime, name: r.name, refType: r.refType, url: r.url, assetId: r.assetId }))
+
+    // Mask / markup roles only mean something to GPT Image 2.6 Flare / Sunburst, and never on Image 1
+    finalImageRefs = finalImageRefs.map((r, i) =>
+      (r.refType === 'mask' || r.refType === 'markup') && (gpt26Variant !== 'full' || i === 0) ? { ...r, refType: 'image' } : r)
 
     if (elementImages.length > 0) {
       finalImageRefs = [...finalImageRefs, ...elementImages]
@@ -2247,13 +2326,16 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       multiPrompt: !isReplicate && multiShots && multiPrompt.length > 0 ? multiPrompt : undefined,
       upscaleEngine: upscaleEngine && currentModel.upscaleEngines?.includes(upscaleEngine) ? upscaleEngine : undefined,
       modelId: currentModel.modelId,
+      // GPT Image 2.6 (KIE): quality, format, background, GIF / SVG fields (only those the variant accepts);
+      // APIMart: quality and complexity
+      ...(gpt26Variant ? gpt26Payload(gpt26Value, gpt26Variant, finalImageRefs.length > 0) : {}),
     }
     // Each variant is its own task: the Playground runs them in parallel
     const variants = Math.min(4, Math.max(1, batchSize))
     for (let i = 0; i < variants; i++) onGenerate({ ...generateParams, batchSize: 1 })
     setExpanded(false)
     if (!embedded) clearDraft()
-  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded])
+  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, gpt26Opts, gpt26Value, gpt26Variant, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded])
 
   const ffImageSrc = firstFrameUrl
     ? srcUrl(firstFrameUrl)
@@ -2399,7 +2481,10 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   const audIdx = refs.filter((r, j) => r.mime.startsWith('audio/') && j <= i).length
                   const tagLabel = isTagModel ? (tagRefItems[i]?.tag || '') : ''
                   let chipLabel: string
-                  if (elRef.name) {
+                  const gptRole = gpt26Variant === 'full' && imgIdx > 1 && ref.mime.startsWith('image/') && (ref.refType === 'mask' || ref.refType === 'markup') ? ref.refType : null
+                  if (gptRole) {
+                    chipLabel = gptRole === 'mask' ? `Image ${imgIdx} · Máscara` : `Image ${imgIdx} · Markup`
+                  } else if (elRef.name) {
                     chipLabel = elRef.name
                   } else if (tagLabel) {
                     chipLabel = tagLabel
@@ -3268,7 +3353,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   Multi-shot
                 </button>
               )}
-              {(isKling || isSeedance || isPixverseV6 || isPixverseV6Max || isWan3 || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
+              {(isKling || isSeedance || isPixverseV6 || isPixverseV6Max || isWan3 || isFalWan3 || isHappyWan || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
                 <button onClick={() => setSoundEnabled(!soundEnabled)}
                   title={soundEnabled ? 'Sonido / Audio activado' : 'Sonido / Audio desactivado'}
                   className={`flex items-center justify-center h-7 px-2.5 py-1 rounded-pill text-[11px] font-medium border transition-all shadow-sm ${
@@ -3530,6 +3615,18 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                     ))}
                   </select>
                 </div>
+              )}
+
+              {/* GPT Image 2.6 (KIE): quality, format, background, GIF / SVG, mask / markup; APIMart: quality, complexity */}
+              {gpt26Variant && (
+                <Gpt26Controls
+                  variant={gpt26Variant}
+                  value={gpt26Value}
+                  onChange={setGpt26Value}
+                  imageRefCount={gpt26ImageRefs.length}
+                  refRole={gpt26RefRole}
+                  onRefRoleChange={setGpt26RefRole}
+                />
               )}
 
               {/* AI Influencer: trait catalog, seed, identity image */}

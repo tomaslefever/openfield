@@ -5,6 +5,8 @@ export interface PriceEntry {
   cost: number
   /** Per-second rate billed on input + output seconds when a video ref is attached */
   costWithVideoInput?: number
+  /** Per-second rate added for each input video second, on top of `cost` × output seconds (HappyWan) */
+  inputVideoCost?: number
 }
 
 import type { ProviderId } from '../stores/providers-store'
@@ -58,13 +60,43 @@ export interface ModelPricing {
   hideDuration?: boolean
   /** Music model with an instrumental (no vocals) switch */
   supportsInstrumental?: boolean
+  /** Token-billed images: price multiplier per quality (the listed prices are the "high" estimate) */
+  qualityCostFactors?: Record<string, number>
 }
+
+/**
+ * GPT Image 2.6 output tokens by quality, relative to high — from Replicate's per-quality prices
+ * for the same model (low $0.05, medium $0.09, high $0.128, xhigh $0.25, max $0.50). "auto" is
+ * priced like xhigh, as Replicate bills it.
+ */
+const GPT26_QUALITY_FACTORS: Record<string, number> = { low: 0.39, medium: 0.7, high: 1, xhigh: 1.95, max: 3.9, auto: 1.95 }
 
 /** Resolution option that runs Seedance 2.5 (MachGen) in draft mode: a 480p sample */
 export const SEEDANCE_DRAFT_RES = 'Draft 480p'
 
 /** FLUX 3 Max launch promo on fal ran until 2026-11-07 (US time); list price applies from 2026-11-08 */
 const FLUX3_MAX_PROMO_ACTIVE = Date.now() < Date.UTC(2026, 10, 8, 8)
+
+/** HappyWan launch promo on fal: 50 % off every endpoint until 2026-12-14 00:00 UTC */
+const HAPPYWAN_FAL_PROMO_ACTIVE = Date.now() < Date.UTC(2026, 11, 14)
+
+/**
+ * HappyWan (Wan 4.0) price table: $/s of output at 480p / 720p / 1080p. Input video seconds
+ * (references, edit and extend sources) are billed too, at `inputFactor` × the output rate.
+ */
+function happyWanPrices(rates: [number, number, number], inputFactor = 1, discount = 1): PriceEntry[] {
+  const round = (n: number) => Math.round(n * 10000) / 10000
+  return ['480p', '720p', '1080p'].map((resolution, i) => ({
+    resolution,
+    cost: round(rates[i] * discount),
+    inputVideoCost: round(rates[i] * inputFactor * discount),
+  }))
+}
+const HAPPYWAN_RATIOS = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']
+/** HappyWan on any provider (ids: happywan/…, alibaba/happy-wan/…, apimart/happywan…, machgen/HappyWan…) */
+export function isHappyWanModel(model: Pick<ModelPricing, 't2vId'>): boolean {
+  return /happy-?wan/i.test(model.t2vId || '')
+}
 
 /** Every whole second from min to max, as duration options */
 function secondsRange(min: number, max: number): string[] {
@@ -96,15 +128,16 @@ export const IMAGE_MODELS: ModelPricing[] = [
     aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '16:27', '27:16', '8:9', '9:8'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
   // GPT Image 2.6 (KIE): Flare/Sunburst bill by tokens (image output $27 per 1M, 10% below OpenAI).
-  // KIE has no quality field, so per-image prices are estimated at high quality (OpenAI token
-  // counts × 0.9) — an upper bound until a real run confirms them. Economy: flat $0.025, 1K only.
-  { name: 'GPT Image 2.6 Flare', category: 'OpenAI', unit: 'img',
+  // Prices are estimated at high quality (OpenAI token counts × 0.9) and scaled by the chosen
+  // quality (KIE's default is medium); still estimates until a real run confirms them.
+  // Economy: flat $0.025, 1K only.
+  { name: 'GPT Image 2.6 Flare', category: 'OpenAI', unit: 'img', qualityCostFactors: GPT26_QUALITY_FACTORS,
     t2iId: 'gpt-image-2-6/flare-text-to-image', i2iId: 'gpt-image-2-6/flare-image-to-image',
     prices: [{ resolution: '1K', cost: 0.117 }, { resolution: '2K', cost: 0.45 }, { resolution: '4K', cost: 0.90 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
-  { name: 'GPT Image 2.6 Sunburst', category: 'OpenAI', unit: 'img',
+  { name: 'GPT Image 2.6 Sunburst', category: 'OpenAI', unit: 'img', qualityCostFactors: GPT26_QUALITY_FACTORS,
     t2iId: 'gpt-image-2-6/sunburst-text-to-image', i2iId: 'gpt-image-2-6/sunburst-image-to-image',
     prices: [{ resolution: '1K', cost: 0.117 }, { resolution: '2K', cost: 0.45 }, { resolution: '4K', cost: 0.90 }],
     resolutions: ['1K', '2K', '4K'],
@@ -451,75 +484,85 @@ export const IMAGE_MODELS: ModelPricing[] = [
     resolutions: ['1k', '2k', '4k'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'] },
 
-  // APIMart image models (https://docs.apimart.ai)
+  // APIMart image models (https://docs.apimart.ai). Prices: Gold column of apimart.ai/model/<slug>
+  // (2026-11-29); keep in sync with src/main/services/apimart/catalog.ts
   { name: 'Nano Banana 2 (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gemini-3.1-flash-image-preview-official', i2iId: 'apimart/gemini-3.1-flash-image-preview-official',
-    prices: [{ resolution: '0.5K', cost: 0.02 }, { resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.09 }],
+    prices: [{ resolution: '0.5K', cost: 0.0536 }, { resolution: '1K', cost: 0.0536 }, { resolution: '2K', cost: 0.0808 }, { resolution: '4K', cost: 0.1208 }],
     resolutions: ['0.5K', '1K', '2K', '4K'],
-    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', '1:4', '4:1', '1:8', '8:1'] },
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '1:4', '4:1', '1:8', '8:1'] },
   { name: 'Nano Banana Pro (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gemini-3-pro-image-preview', i2iId: 'apimart/gemini-3-pro-image-preview',
-    prices: [{ resolution: '1K', cost: 0.06 }, { resolution: '2K', cost: 0.09 }, { resolution: '4K', cost: 0.15 }],
+    prices: [{ resolution: '1K', cost: 0.02 }, { resolution: '2K', cost: 0.02 }, { resolution: '4K', cost: 0.03 }],
     resolutions: ['1K', '2K', '4K'],
-    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'] },
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9'] },
   { name: 'Imagen 4.0 (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/imagen-4.0-apimart',
-    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.06 }],
+    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.04 }],
     resolutions: ['1K', '2K'],
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
   { name: 'GPT Image 2 (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gpt-image-2', i2iId: 'apimart/gpt-image-2',
-    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.05 }, { resolution: '4K', cost: 0.08 }],
-    resolutions: ['1K', '2K', '4K'],
-    aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] },
+    prices: [{ resolution: '1k', cost: 0.0085 }, { resolution: '2k', cost: 0.015 }, { resolution: '4k', cost: 0.022 }],
+    resolutions: ['1k', '2k', '4k'],
+    aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '3:1', '1:3', '21:9', '9:21'] },
   { name: 'GPT Image 2.5 Ext (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gpt-image-2.5-ext', i2iId: 'apimart/gpt-image-2.5-ext',
-    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.09 }],
+    prices: [{ resolution: '1K', cost: 0.0085 }, { resolution: '2K', cost: 0.03 }, { resolution: '4K', cost: 0.04 }],
     resolutions: ['1K', '2K', '4K'],
-    aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] },
-  // GPT Image 2.6 (APIMart): token-billed, sent at quality "high"; per-image prices are estimates
-  { name: 'GPT Image 2.6 Flare (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
+    aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'] },
+  // GPT Image 2.6 (APIMart): token-billed; listed prices are the quality "high" estimate (the default),
+  // scaled by the quality picked in the composer
+  { name: 'GPT Image 2.6 Flare (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart', qualityCostFactors: GPT26_QUALITY_FACTORS,
     t2iId: 'apimart/gpt-image-2.6-flare', i2iId: 'apimart/gpt-image-2.6-flare',
     prices: [{ resolution: '1K', cost: 0.104 }, { resolution: '2K', cost: 0.40 }, { resolution: '4K', cost: 0.80 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
-  { name: 'GPT Image 2.6 Sunburst (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart',
+  { name: 'GPT Image 2.6 Sunburst (APIMart)', category: 'OpenAI', unit: 'img', provider: 'apimart', qualityCostFactors: GPT26_QUALITY_FACTORS,
     t2iId: 'apimart/gpt-image-2.6-sunburst', i2iId: 'apimart/gpt-image-2.6-sunburst',
     prices: [{ resolution: '1K', cost: 0.104 }, { resolution: '2K', cost: 0.40 }, { resolution: '4K', cost: 0.80 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21', '3:1', '1:3'],
     refTags: { image: 'Image %d', skipTagValidation: true } },
+  // Seedream 4.5 / 5.0 Lite: "auto" keeps the input image's ratio (1:1 without images)
   { name: 'Seedream 4.5 (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/seedream-4.5', i2iId: 'apimart/seedream-4.5',
-    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.05 }],
-    resolutions: ['1K', '2K'],
-    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'] },
+    prices: [{ resolution: '2K', cost: 0.026 }, { resolution: '4K', cost: 0.026 }],
+    resolutions: ['2K', '4K'],
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '2:1', '1:2', '21:9', '9:21'] },
   { name: 'Seedream 5.0 Lite (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/seedream-5-lite', i2iId: 'apimart/seedream-5-lite',
-    prices: [{ resolution: '2K', cost: 0.02 }, { resolution: '3K', cost: 0.04 }],
-    resolutions: ['2K', '3K'],
-    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'] },
+    prices: [{ resolution: '2K', cost: 0.028 }, { resolution: '3K', cost: 0.028 }, { resolution: '4K', cost: 0.028 }],
+    resolutions: ['2K', '3K', '4K'],
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '2:1', '1:2', '21:9'] },
   { name: 'Seedream 5.0 Pro (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/seedream-5-0-pro', i2iId: 'apimart/seedream-5-0-pro',
-    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '1.5K', cost: 0.06 }, { resolution: '2K', cost: 0.08 }],
+    prices: [{ resolution: '1K', cost: 0.036 }, { resolution: '1.5K', cost: 0.036 }, { resolution: '2K', cost: 0.072 }],
     resolutions: ['1K', '1.5K', '2K'],
-    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'] },
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '2:1', '1:2', '21:9'] },
+  // Seedream 5.5 (APIMart, seedream-5-5): no Pro variant; each reference image adds ~$0.0064
+  { name: 'Seedream 5.5 (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
+    t2iId: 'apimart/seedream-5-5', i2iId: 'apimart/seedream-5-5',
+    prices: [{ resolution: '1K', cost: 0.028 }, { resolution: '1.5K', cost: 0.028 }, { resolution: '2K', cost: 0.028 }],
+    resolutions: ['1K', '1.5K', '2K'],
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '2:1', '1:2', '21:9'] },
   { name: 'Seedream 5.0 Flash (APIMart)', category: 'ByteDance', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/seedream-5-0-flash', i2iId: 'apimart/seedream-5-0-flash',
-    prices: [{ resolution: '1K', cost: 0.02 }, { resolution: '1.5K', cost: 0.035 }, { resolution: '2K', cost: 0.05 }],
+    prices: [{ resolution: '1K', cost: 0.0144 }, { resolution: '1.5K', cost: 0.0144 }, { resolution: '2K', cost: 0.0144 }],
     resolutions: ['1K', '1.5K', '2K'],
-    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'] },
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '2:1', '1:2', '21:9'] },
   { name: 'Qwen Image 3.0 (APIMart)', category: 'Alibaba', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/qwen-image-3.0', i2iId: 'apimart/qwen-image-3.0',
-    prices: [{ resolution: '1K', cost: 0.025 }, { resolution: '2K', cost: 0.045 }],
+    prices: [{ resolution: '1K', cost: 0.0206 }, { resolution: '2K', cost: 0.0206 }],
     resolutions: ['1K', '2K'],
-    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] },
+    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'] },
+  // "2K" text-to-image is sent as resolution "quality"; with images the output follows the input
   { name: 'Grok Imagine 2.0 Ext (APIMart)', category: 'xAI', unit: 'img', provider: 'apimart',
-    t2iId: 'apimart/grok-imagine-2.0-ext',
-    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.08 }],
+    t2iId: 'apimart/grok-imagine-2.0-ext', i2iId: 'apimart/grok-imagine-2.0-ext',
+    prices: [{ resolution: '1K', cost: 0.015 }, { resolution: '2K', cost: 0.015 }],
     resolutions: ['1K', '2K'],
-    aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2'] },
+    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'] },
   { name: 'Nano Banana 2.1 (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gemini-nano-banana-2.1', i2iId: 'apimart/gemini-nano-banana-2.1',
     // Official channel is token billed ($24/M output tokens): estimate, input tokens not included
@@ -611,7 +654,8 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationOptions: secondsRange(4, 15), resolutions: ['480p', '720p', '1080p', '4k'], supportsVideoRef: true, supportsAudioRef: true,
     refTags: { image: '@image_%d', video: '@video_%d', audio: '@audio_%d' } },
   { name: 'Seedance 2.5', category: 'ByteDance', unit: 's', t2vId: 'bytedance/seedance-2-5', i2vId: 'bytedance/seedance-2-5', fflfId: 'bytedance/seedance-2-5',
-    // kie.ai/seedance-2-5: 28 / 63 / 158 credits/s; with a reference video 17 / 38 / 95 over input + output.
+    // kie.ai/seedance-2-5 (confirmed 2026-11-27): 28 / 63 / 158 credits/s; with a reference video
+    // 17 / 38 / 95 over input + output. 4K (251 / 155 credits/s) exists but is not offered here.
     // No "Draft 480p" here yet: the Finalize button and IPC only finalize MachGen drafts, so a KIE
     // draft (draft: true → bytedance/seedance-2-5-draft) could never get its 1080p final.
     prices: [
@@ -650,11 +694,12 @@ export const VIDEO_MODELS: ModelPricing[] = [
     i2vId: 'bytedance/seedance-2.5/image-to-video',
     refId: 'bytedance/seedance-2.5/reference-to-video',
     extendId: 'bytedance/seedance-2.5/video-extend',
+    // open.higgsfield.ai (2026-11-27): flat rate × output seconds. Text/image-to-video here; any
+    // reference runs reference-to-video at HIGGSFIELD_SEEDANCE25_REF_RATES (see calcVideoCost)
     prices: [
-      { resolution: '480p', cost: 0.206 },
-      { resolution: '720p', cost: 0.462 },
-      // Estimate: Higgsfield does not publish it; scaled from 480p→720p (×2.24 ≈ pixel ratio)
-      { resolution: '1080p', cost: 1.040 },
+      { resolution: '480p', cost: 0.1177 },
+      { resolution: '720p', cost: 0.2647 },
+      { resolution: '1080p', cost: 0.6518 },
     ],
     durationMax: 30,
     durationOptions: secondsRange(4, 30),
@@ -693,16 +738,17 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['1080p', '720p'],
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
   // Seedance 2.5 Edit / Extend (Higgsfield): first attached video = source; extra videos, images and
-  // audio are references. 480p/1080p published ($0.1736 / $0.9553); 720p estimated (x2.25 of 480p)
+  // audio are references. open.higgsfield.ai (2026-11-27): rate × edited duration (edit) or ×
+  // extension seconds (extend); the source video's seconds are not billed again
   { name: 'Seedance 2.5 Edit (Higgsfield)', category: 'ByteDance', unit: 's', provider: 'higgsfield',
     t2vId: 'bytedance/seedance-2.5/video-edit', i2vId: 'bytedance/seedance-2.5/video-edit', refId: 'bytedance/seedance-2.5/video-edit',
-    prices: [{ resolution: '480p', cost: 0.1736 }, { resolution: '720p', cost: 0.39 }, { resolution: '1080p', cost: 0.9553 }],
+    prices: [{ resolution: '480p', cost: 0.1387 }, { resolution: '720p', cost: 0.3264 }, { resolution: '1080p', cost: 0.7858 }],
     durationFromInputVideo: true, resolutions: ['480p', '720p', '1080p'],
     supportsVideoRef: true, supportsAudioRef: true,
     refTags: { image: '@image_%d', video: '@video_%d', audio: '@audio_%d' } },
   { name: 'Seedance 2.5 Extend (Higgsfield)', category: 'ByteDance', unit: 's', provider: 'higgsfield',
     t2vId: 'bytedance/seedance-2.5/video-extend', i2vId: 'bytedance/seedance-2.5/video-extend', refId: 'bytedance/seedance-2.5/video-extend',
-    prices: [{ resolution: '480p', cost: 0.1736 }, { resolution: '720p', cost: 0.39 }, { resolution: '1080p', cost: 0.9553 }],
+    prices: [{ resolution: '480p', cost: 0.1387 }, { resolution: '720p', cost: 0.3264 }, { resolution: '1080p', cost: 0.7858 }],
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['480p', '720p', '1080p'],
     supportsVideoRef: true, supportsAudioRef: true,
     refTags: { image: '@image_%d', video: '@video_%d', audio: '@audio_%d' } },
@@ -715,6 +761,36 @@ export const VIDEO_MODELS: ModelPricing[] = [
     resolutions: ['480p', '720p', '1080p'],
     supportsVideoRef: true, supportsAudioRef: true,
     refTags: { image: 'Image%d', video: 'Video%d', audio: 'Audio%d' } },
+  // HappyWan / HappyWan Prime (Wan 4.0, KIE, Dec 2026): one endpoint. First and/or last frame, or
+  // references (50 images, 10 videos, 10 audios, cited as Image1 / Video1 / Audio1); 2–45 s, native
+  // audio. kie.ai/pricing: 10 / 20 / 40 credits per second, input video seconds at the same rate;
+  // Prime 13.6 / 28 / 56 credits, input video at 60 %.
+  { name: 'HappyWan', category: 'Wan', unit: 's',
+    t2vId: 'happywan/video', i2vId: 'happywan/video', fflfId: 'happywan/video', refId: 'happywan/video',
+    prices: happyWanPrices([0.05, 0.10, 0.20]),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, aspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: 'Image%d', video: 'Video%d', audio: 'Audio%d' } },
+  { name: 'HappyWan Prime', category: 'Wan', unit: 's',
+    t2vId: 'happywan/video-prime', i2vId: 'happywan/video-prime', fflfId: 'happywan/video-prime', refId: 'happywan/video-prime',
+    prices: happyWanPrices([0.068, 0.14, 0.28], 0.6),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, aspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: 'Image%d', video: 'Video%d', audio: 'Audio%d' } },
+  // Edit: the output follows the source video (billed output + source seconds). Extend: returns
+  // only the new segment; the source is billed too.
+  { name: 'HappyWan Edit', category: 'Wan', unit: 's',
+    t2vId: 'happywan/video/edit', i2vId: 'happywan/video/edit', refId: 'happywan/video/edit',
+    prices: happyWanPrices([0.05, 0.10, 0.20]),
+    durationFromInputVideo: true, resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true,
+    refTags: { image: 'Image%d', video: 'Video%d', audio: 'Audio%d' } },
+  { name: 'HappyWan Extend', category: 'Wan', unit: 's',
+    t2vId: 'happywan/video/extend', i2vId: 'happywan/video/extend', refId: 'happywan/video/extend',
+    prices: happyWanPrices([0.05, 0.10, 0.20]),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    refTags: { video: 'Video%d' } },
   { name: 'Hailuo 2 Pro', category: 'Hailuo', unit: 's', t2vId: 'hailuo/02-text-to-video-pro',
     prices: [{ resolution: 's', cost: 0.06 }], durationMax: 10 },
   { name: 'Gemini Omni 1.1 Flash', category: 'Google', unit: 'video',
@@ -958,10 +1034,11 @@ export const VIDEO_MODELS: ModelPricing[] = [
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'] },
   { name: 'Seedance 2.5 (MachGen)', category: 'ByteDance', unit: 's', provider: 'machgen',
     t2vId: 'machgen/Seedance-2.5/t2v', i2vId: 'machgen/Seedance-2.5/i2v', fflfId: 'machgen/Seedance-2.5/fflf', refId: 'machgen/Seedance-2.5/ref',
+    // machgen.ai/pricing (2026-11-27); with an input video: input + output seconds, at least 5/3 × output
     prices: [
-      { resolution: '480p', cost: 0.10, costWithVideoInput: 0.06 },
-      { resolution: '720p', cost: 0.23, costWithVideoInput: 0.14 },
-      { resolution: '1080p', cost: 0.59, costWithVideoInput: 0.32 },
+      { resolution: '480p', cost: 0.103, costWithVideoInput: 0.061 },
+      { resolution: '720p', cost: 0.231, costWithVideoInput: 0.138 },
+      { resolution: '1080p', cost: 0.569, costWithVideoInput: 0.34 },
     ],
     // The composer never auto-selects the draft option; drafts are billed at the 480p rate
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: [SEEDANCE_DRAFT_RES, '480p', '720p', '1080p'],
@@ -1016,6 +1093,21 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '720p', cost: 0.04 }, { resolution: '1080p', cost: 0.08 }],
     durationMax: 15, durationOptions: ['5', '10', '15'], resolutions: ['720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1'] },
+  // HappyWan (Wan 4.0) on MachGen: launch-promotion prices from machgen.ai/pricing (list $0.05 /
+  // $0.10 / $0.20, Prime $0.068 / $0.14 / $0.28). No docs page yet: limits follow the public spec
+  // and the input-video billing is assumed to match the other providers.
+  { name: 'HappyWan (MachGen)', category: 'Wan', unit: 's', provider: 'machgen',
+    t2vId: 'machgen/HappyWan/t2v', i2vId: 'machgen/HappyWan/i2v', fflfId: 'machgen/HappyWan/fflf', refId: 'machgen/HappyWan/ref',
+    prices: happyWanPrices([0.043, 0.085, 0.17]),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  { name: 'HappyWan Prime (MachGen)', category: 'Wan', unit: 's', provider: 'machgen',
+    t2vId: 'machgen/HappyWan-Prime/t2v', i2vId: 'machgen/HappyWan-Prime/i2v', fflfId: 'machgen/HappyWan-Prime/fflf', refId: 'machgen/HappyWan-Prime/ref',
+    prices: happyWanPrices([0.058, 0.119, 0.238], 0.6),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
   { name: 'Veo-3.1 (MachGen)', category: 'Google', unit: 's', provider: 'machgen',
     t2vId: 'machgen/Veo-3.1/t2v',
     prices: [{ resolution: '720p', cost: 0.15 }, { resolution: '1080p', cost: 0.25 }],
@@ -1190,7 +1282,11 @@ export const VIDEO_MODELS: ModelPricing[] = [
   { name: 'Kling 4.0 (Fal)', category: 'Kling', unit: 's', provider: 'fal',
     t2vId: 'kling/v4/text-to-video', i2vId: 'kling/v4/image-to-video',
     fflfId: 'kling/v4/image-to-video', refId: 'kling/v4/reference-to-video',
-    prices: [{ resolution: '720p', cost: 0.157 }, { resolution: '720p-audio', cost: 0.157 }, { resolution: '1080p', cost: 0.235 }, { resolution: '1080p-audio', cost: 0.235 }],
+    // fal.ai/models/kling/v4/reference-to-video: with video refs $0.094 / $0.141 per billable second
+    prices: [
+      { resolution: '720p', cost: 0.157, costWithVideoInput: 0.094 }, { resolution: '720p-audio', cost: 0.157, costWithVideoInput: 0.094 },
+      { resolution: '1080p', cost: 0.235, costWithVideoInput: 0.141 }, { resolution: '1080p-audio', cost: 0.235, costWithVideoInput: 0.141 },
+    ],
     durationMax: 30, durationOptions: secondsRange(3, 30), resolutions: ['720p', '1080p'],
     supportsVideoRef: true, maxVideoRefs: 5,
     falAspectRatios: ['16:9', '9:16', '1:1', '21:9'],
@@ -1248,6 +1344,38 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '480p', cost: 0.05 }, { resolution: '720p', cost: 0.10 }, { resolution: '1080p', cost: 0.20 }],
     durationMax: 30, durationOptions: secondsRange(2, 30), resolutions: ['480p', '720p', '1080p'],
     falAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+  // HappyWan / HappyWan Prime (Wan 4.0) on fal: FF/LF → image-to-video; any image, video or audio
+  // → reference-to-video (50 images, 10 videos, 10 audios, cited as "Image 1" / "Video 1" /
+  // "Audio 1"); else text-to-video. 2–45 s. $0.05 / $0.10 / $0.20 per second, input video seconds
+  // billed at the same rate (Prime $0.068 / $0.14 / $0.28, input video at 60 %). 50 % launch promo.
+  { name: 'HappyWan (Fal)', category: 'Wan', unit: 's', provider: 'fal',
+    t2vId: 'alibaba/happy-wan/text-to-video', i2vId: 'alibaba/happy-wan/reference-to-video',
+    fflfId: 'alibaba/happy-wan/image-to-video', refId: 'alibaba/happy-wan/reference-to-video',
+    prices: happyWanPrices([0.05, 0.10, 0.20], 1, HAPPYWAN_FAL_PROMO_ACTIVE ? 0.5 : 1),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, falAspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: 'Image %d', video: 'Video %d', audio: 'Audio %d' } },
+  { name: 'HappyWan Prime (Fal)', category: 'Wan', unit: 's', provider: 'fal',
+    t2vId: 'alibaba/happy-wan/prime/text-to-video', i2vId: 'alibaba/happy-wan/prime/reference-to-video',
+    fflfId: 'alibaba/happy-wan/prime/image-to-video', refId: 'alibaba/happy-wan/prime/reference-to-video',
+    prices: happyWanPrices([0.068, 0.14, 0.28], 0.6, HAPPYWAN_FAL_PROMO_ACTIVE ? 0.5 : 1),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, falAspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: 'Image %d', video: 'Video %d', audio: 'Audio %d' } },
+  // Edit: the first video is the source ("Video 1"); the output follows its length. Extend returns
+  // only the new segment. Both bill the source seconds too.
+  { name: 'HappyWan Edit (Fal)', category: 'Wan', unit: 's', provider: 'fal',
+    t2vId: 'alibaba/happy-wan/edit-video', i2vId: 'alibaba/happy-wan/edit-video', refId: 'alibaba/happy-wan/edit-video',
+    prices: happyWanPrices([0.05, 0.10, 0.20], 1, HAPPYWAN_FAL_PROMO_ACTIVE ? 0.5 : 1),
+    durationFromInputVideo: true, resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true,
+    refTags: { image: 'Image %d', video: 'Video %d', audio: 'Audio %d' } },
+  { name: 'HappyWan Extend (Fal)', category: 'Wan', unit: 's', provider: 'fal',
+    t2vId: 'alibaba/happy-wan/extend-video', i2vId: 'alibaba/happy-wan/extend-video', refId: 'alibaba/happy-wan/extend-video',
+    prices: happyWanPrices([0.05, 0.10, 0.20], 1, HAPPYWAN_FAL_PROMO_ACTIVE ? 0.5 : 1),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    refTags: { video: 'Video %d' } },
   { name: 'Wan 2.1 Video (Fal)', category: 'Wan', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/wan/v2.1/text-to-video', i2vId: 'fal-ai/wan/v2.1/image-to-video',
     prices: [{ resolution: '720p', cost: 0.025 }],
@@ -1258,11 +1386,13 @@ export const VIDEO_MODELS: ModelPricing[] = [
     t2vId: 'bytedance/seedance-2.5/us/text-to-video', i2vId: 'bytedance/seedance-2.5/us/image-to-video',
     fflfId: 'bytedance/seedance-2.5/us/image-to-video', refId: 'bytedance/seedance-2.5/us/reference-to-video',
     supportsVideoRef: true, supportsAudioRef: true,
-    // fal's per-second figures for its token pricing; with video inputs × 0.6 on input + output seconds
+    // fal's per-second figures for its token pricing (2026-11-27: $0.0214 / 1K tokens at 480p–720p,
+    // $0.0234 at 1080p). With a video reference the whole request bills $0.0128 / $0.0140 per 1K
+    // tokens (≈ × 0.598) on input + output seconds
     prices: [
-      { resolution: '480p', cost: 0.2205, costWithVideoInput: 0.1323 },
-      { resolution: '720p', cost: 0.473, costWithVideoInput: 0.2838 },
-      { resolution: '1080p', cost: 1.164, costWithVideoInput: 0.6984 },
+      { resolution: '480p', cost: 0.2205, costWithVideoInput: 0.1319 },
+      { resolution: '720p', cost: 0.473, costWithVideoInput: 0.2829 },
+      { resolution: '1080p', cost: 1.164, costWithVideoInput: 0.6964 },
     ],
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['480p', '720p', '1080p'],
     falAspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] },
@@ -1348,56 +1478,128 @@ export const VIDEO_MODELS: ModelPricing[] = [
     supportsVideoRef: true, supportsAudioRef: true,
     aspectRatios: ['auto', 'adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
 
-  // APIMart video models (https://docs.apimart.ai)
+  // APIMart video models (https://docs.apimart.ai). Prices: Gold column of apimart.ai/model/<slug>
+  // (2026-11-29), per output second; keep in sync with src/main/services/apimart/catalog.ts.
+  // Every entry uses one id for all modes: the queue builder picks t2v / frames / references from
+  // the attached media (one image alone = first frame, FF/LF toggle = explicit frames).
+  // Attached images are references; the FF/LF toggle sends first/last frame (not combinable with
+  // video/audio refs). With a reference video: (reference + output seconds) × the -input rate.
   { name: 'Seedance 2.0 (APIMart)', category: 'ByteDance', unit: 's', provider: 'apimart',
     t2vId: 'apimart/seedance-2-0', i2vId: 'apimart/seedance-2-0', fflfId: 'apimart/seedance-2-0', refId: 'apimart/seedance-2-0',
-    prices: [{ resolution: '480p', cost: 0.08 }, { resolution: '720p', cost: 0.15 }, { resolution: '1080p', cost: 0.35 }, { resolution: '4k', cost: 0.80 }],
+    prices: [
+      { resolution: '480p', cost: 0.066, costWithVideoInput: 0.04 },
+      { resolution: '720p', cost: 0.142, costWithVideoInput: 0.0858 },
+      { resolution: '1080p', cost: 0.3544, costWithVideoInput: 0.2157 },
+      { resolution: '4k', cost: 0.722, costWithVideoInput: 0.4443 },
+    ],
     durationMax: 15, durationOptions: secondsRange(4, 15), resolutions: ['480p', '720p', '1080p', '4k'],
-    supportsVideoRef: true, supportsAudioRef: true,
-    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+    supportsVideoRef: true, maxVideoRefs: 3, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'] },
+  // Attached images are references (@image1 → @图片1 in the queue); the FF/LF toggle sends
+  // first/last frame (forces "adaptive"). Local video/audio refs are uploaded to APIMart.
   { name: 'Seedance 2.5 (APIMart)', category: 'ByteDance', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/seedance-2-5', i2vId: 'apimart/seedance-2-5', fflfId: 'apimart/seedance-2-5', refId: 'apimart/seedance-2-5', extendId: 'apimart/seedance-2-5',
-    prices: [{ resolution: '480p', cost: 0.12 }, { resolution: '720p', cost: 0.25 }, { resolution: '1080p', cost: 0.45 }],
-    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['480p', '720p', '1080p'],
-    supportsVideoRef: true, supportsAudioRef: true,
+    t2vId: 'apimart/seedance-2-5', i2vId: 'apimart/seedance-2-5', fflfId: 'apimart/seedance-2-5', refId: 'apimart/seedance-2-5', extendId: 'apimart/seedance-2-5/extend',
+    // apimart.ai/model/doubao-seedance-2-5 (2026-11-28), Gold tier (default; Platinum/Diamond ≈ 10%
+    // less). With a reference video: (reference + output seconds) × the -input rate
+    prices: [
+      { resolution: '480p', cost: 0.0961, costWithVideoInput: 0.0576 },
+      { resolution: '720p', cost: 0.216, costWithVideoInput: 0.1296 },
+      { resolution: '1080p', cost: 0.5346, costWithVideoInput: 0.3192 },
+      { resolution: '4k', cost: 0.8609, costWithVideoInput: 0.5277 },
+    ],
+    // "Draft 480p": a 480p sample billed at the 480p rate; its 1080p or 4K final is generated
+    // later from the asset (draft_task_id, valid 3 days). Never auto-selected by the composer.
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: [SEEDANCE_DRAFT_RES, '480p', '720p', '1080p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // MAGI-2 (Sand AI): always 1080p, 4-30 s, $0.08/s in every mode (audio on or off). Attached
+  // images are references; the FF/LF toggle is image-to-video and cannot be mixed with references.
+  { name: 'MAGI-2 (APIMart)', category: 'Sand AI', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/magi-2', i2vId: 'apimart/magi-2', fflfId: 'apimart/magi-2', refId: 'apimart/magi-2',
+    prices: [{ resolution: '1080p', cost: 0.08 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['1080p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  // Hailuo 2.3: optional first frame, no aspect ratio (16:9), 10 s only at 768p
   { name: 'MiniMax-Hailuo-2.3 (APIMart)', category: 'MiniMax', unit: 's', provider: 'apimart',
     t2vId: 'apimart/minimax-hailuo-2.3', i2vId: 'apimart/minimax-hailuo-2.3',
-    prices: [{ resolution: '768p', cost: 0.05 }, { resolution: '1080p', cost: 0.08 }],
+    prices: [{ resolution: '768p', cost: 0.0488 }, { resolution: '1080p', cost: 0.072 }],
     durationMax: 10, durationOptions: ['6', '10'], resolutions: ['768p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    aspectRatios: ['16:9'] },
   { name: 'MiniMax H3 (APIMart)', category: 'MiniMax', unit: 's', provider: 'apimart',
     t2vId: 'apimart/minimax-h3', i2vId: 'apimart/minimax-h3', fflfId: 'apimart/minimax-h3', refId: 'apimart/minimax-h3',
-    prices: [{ resolution: '768p', cost: 0.04 }, { resolution: '2K', cost: 0.07 }],
+    prices: [{ resolution: '768p', cost: 0.0571, costWithVideoInput: 0.0571 }, { resolution: '2K', cost: 0.0914, costWithVideoInput: 0.0914 }],
     durationMax: 15, durationOptions: secondsRange(4, 15), resolutions: ['768p', '2K'],
     supportsVideoRef: true, supportsAudioRef: true,
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'] },
+  // FLUX 3 Video: images are keyframes in order (1 = first frame, 2 = first + last, more = evenly
+  // spaced); one video is continued. Video continuation bills more (0.328 / 0.424 per s, not modeled)
   { name: 'FLUX 3 Video (APIMart)', category: 'Flux', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/flux-3-video', i2vId: 'apimart/flux-3-video', extendId: 'apimart/flux-3-video',
-    prices: [{ resolution: 'hd', cost: 0.06 }, { resolution: 'fhd', cost: 0.10 }],
-    durationMax: 20, durationOptions: ['5', '8', '10', '15', '20'], resolutions: ['hd', 'fhd'],
-    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
-  { name: 'SkyReels V4 (APIMart)', category: 'SkyReels', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/skyreels-v4', i2vId: 'apimart/skyreels-v4', refId: 'apimart/skyreels-v4',
-    prices: [{ resolution: '480p', cost: 0.03 }, { resolution: '720p', cost: 0.05 }, { resolution: '1080p', cost: 0.09 }],
-    durationMax: 15, durationOptions: ['3', '5', '8', '10', '15'], resolutions: ['480p', '720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    t2vId: 'apimart/flux-3-video', i2vId: 'apimart/flux-3-video', fflfId: 'apimart/flux-3-video', extendId: 'apimart/flux-3-video',
+    prices: [{ resolution: 'hd', cost: 0.136 }, { resolution: 'fhd', cost: 0.232 }],
+    durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['hd', 'fhd'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  // SkyReels V4 Fast: first/end frame, or Omni references (3 images + 1 video, cited @image1 /
+  // @video1; a ref video bills 0.12 / 0.16 / 0.40 per s, not modeled). Never both.
+  { name: 'SkyReels V4 Fast (APIMart)', category: 'SkyReels', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/skyreels-v4', i2vId: 'apimart/skyreels-v4', fflfId: 'apimart/skyreels-v4', refId: 'apimart/skyreels-v4',
+    prices: [{ resolution: '480p', cost: 0.064 }, { resolution: '720p', cost: 0.088 }, { resolution: '1080p', cost: 0.22 }],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '4:3', '1:1', '9:16', '3:4'],
+    refTags: { image: '@image%d', video: '@video%d' } },
+  // HappyHorse 1.0: first frame (no last frame) or 1-9 reference images
   { name: 'HappyHorse (APIMart)', category: 'Alibaba', unit: 's', provider: 'apimart',
     t2vId: 'apimart/happyhorse-1.0', i2vId: 'apimart/happyhorse-1.0', refId: 'apimart/happyhorse-1.0',
-    prices: [{ resolution: '720p', cost: 0.03 }, { resolution: '1080p', cost: 0.06 }],
-    durationMax: 10, durationOptions: ['5', '10'], resolutions: ['720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '720p', cost: 0.13 }, { resolution: '1080p', cost: 0.23 }],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['720p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+  // Wan 3.0: frames or references (10 images, 5 videos, 5 audios; cited @image1 → 图1 in the queue)
   { name: 'Wan 3.0 (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
     t2vId: 'apimart/wan3.0', i2vId: 'apimart/wan3.0', fflfId: 'apimart/wan3.0', refId: 'apimart/wan3.0',
-    prices: [{ resolution: '480p', cost: 0.04 }, { resolution: '720p', cost: 0.08 }, { resolution: '1080p', cost: 0.16 }],
-    durationMax: 30, durationOptions: ['3', '5', '8', '10', '12', '15', '20', '30'], resolutions: ['480p', '720p', '1080p'],
-    supportsVideoRef: true, supportsAudioRef: true,
-    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+    prices: [{ resolution: '480p', cost: 0.0329 }, { resolution: '720p', cost: 0.0658 }, { resolution: '1080p', cost: 0.1315 }],
+    durationMax: 30, durationOptions: secondsRange(2, 30), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // HappyWan / HappyWan Prime (Wan 4.0): frames (first, last or both) or references (50 images, 10
+  // videos, 10 audios; cited @image1 → 图1 in the queue). Gold-tier rates; input video seconds are
+  // billed too (Prime at 60 %). Video/audio refs must be public URLs.
+  { name: 'HappyWan (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/happywan', i2vId: 'apimart/happywan', fflfId: 'apimart/happywan', refId: 'apimart/happywan',
+    prices: happyWanPrices([0.0429, 0.0857, 0.1714]),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, aspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  { name: 'HappyWan Prime (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/happywan-prime', i2vId: 'apimart/happywan-prime', fflfId: 'apimart/happywan-prime', refId: 'apimart/happywan-prime',
+    prices: happyWanPrices([0.0643, 0.1286, 0.2571], 0.6),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true, aspectRatios: HAPPYWAN_RATIOS,
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  { name: 'HappyWan Edit (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/happywan/edit', i2vId: 'apimart/happywan/edit', refId: 'apimart/happywan/edit',
+    prices: happyWanPrices([0.0429, 0.0857, 0.1714]),
+    durationFromInputVideo: true, resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true,
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  { name: 'HappyWan Extend (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/happywan/extend', i2vId: 'apimart/happywan/extend', refId: 'apimart/happywan/extend',
+    prices: happyWanPrices([0.0429, 0.0857, 0.1714]),
+    durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    refTags: { video: '@video%d' } },
+  // Wan 2.7: t2v / first (+ last) frame, or references through wan2.7-r2v (5 images + videos;
+  // cited as "image 1" / "video 1"). An audio is background music for text-to-video only.
   { name: 'Wan 2.7 (APIMart)', category: 'Wan', unit: 's', provider: 'apimart',
     t2vId: 'apimart/wan2.7', i2vId: 'apimart/wan2.7', fflfId: 'apimart/wan2.7', refId: 'apimart/wan2.7',
-    prices: [{ resolution: '720p', cost: 0.04 }, { resolution: '1080p', cost: 0.08 }],
-    durationMax: 15, durationOptions: ['2', '5', '8', '10', '15'], resolutions: ['720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '720p', cost: 0.0664 }, { resolution: '1080p', cost: 0.1096 }],
+    durationMax: 15, durationOptions: secondsRange(2, 15), resolutions: ['720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'],
+    refTags: { image: '@image%d', video: '@video%d' } },
   // Kling AI official API (https://kling.ai/document-api), prices per second in USD
   // Kling 4.0 needs the Flagship Resource Pack; image refs after the first frame become keyframes
   // Kling 4.0 Flash (Kling AI): 720p, 3-20 s, native audio always on. A first frame or one image →
@@ -1413,8 +1615,12 @@ export const VIDEO_MODELS: ModelPricing[] = [
   { name: 'Kling 4.0 (Kling AI)', category: 'Kling', unit: 's', provider: 'klingai',
     t2vId: 'klingai/kling-4.0', i2vId: 'klingai/kling-4.0', fflfId: 'klingai/kling-4.0',
     // Always generates native audio: same rate with or without the sound switch
-    // kling.ai/document-api/pricing (Nov 2026): 1.0 / 1.5 units = $0.157 / $0.235 per second
-    prices: [{ resolution: '720p', cost: 0.157 }, { resolution: '720p-audio', cost: 0.157 }, { resolution: '1080p', cost: 0.235 }, { resolution: '1080p-audio', cost: 0.235 }],
+    // kling.ai/document-api/pricing (Nov 2026): 1.0 / 1.5 units = $0.157 / $0.235 per second;
+    // with an input video (Omni) $0.094 / $0.141, as in kling/catalog.ts
+    prices: [
+      { resolution: '720p', cost: 0.157, costWithVideoInput: 0.094 }, { resolution: '720p-audio', cost: 0.157, costWithVideoInput: 0.094 },
+      { resolution: '1080p', cost: 0.235, costWithVideoInput: 0.141 }, { resolution: '1080p-audio', cost: 0.235, costWithVideoInput: 0.141 },
+    ],
     durationMax: 30, durationOptions: secondsRange(3, 30), resolutions: ['720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1', '21:9'] },
   { name: 'Kling 3.0 (Kling AI)', category: 'Kling', unit: 's', provider: 'klingai',
@@ -1428,71 +1634,106 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '720p', cost: 0.112 }, { resolution: '720p-audio', cost: 0.112 }, { resolution: '1080p', cost: 0.14 }, { resolution: '1080p-audio', cost: 0.14 }],
     durationMax: 15, durationOptions: ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15'], resolutions: ['720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1'] },
+  // APIMart Kling classic: `mode` std = 720p, pro = 1080p, 4k. '-audio' rows apply with the
+  // sound switch on (2.6: audio only at 1080p and never with a last frame)
   { name: 'Kling 2.6 (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
     t2vId: 'apimart/kling-v2-6', i2vId: 'apimart/kling-v2-6', fflfId: 'apimart/kling-v2-6',
-    prices: [{ resolution: '720p', cost: 0.05 }, { resolution: '1080p', cost: 0.09 }],
+    prices: [{ resolution: '720p', cost: 0.0368 }, { resolution: '1080p', cost: 0.0625 }, { resolution: '1080p-audio', cost: 0.125 }],
     durationMax: 10, durationOptions: ['5', '10'], resolutions: ['720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1'] },
   { name: 'Kling v3 (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
     t2vId: 'apimart/kling-v3', i2vId: 'apimart/kling-v3', fflfId: 'apimart/kling-v3',
-    prices: [{ resolution: 'std', cost: 0.07 }, { resolution: 'pro', cost: 0.10 }, { resolution: '4k', cost: 0.25 }],
-    durationMax: 15, durationOptions: ['3', '5', '8', '10', '12', '15'], resolutions: ['std', 'pro', '4k'],
+    prices: [
+      { resolution: '720p', cost: 0.0672 }, { resolution: '720p-audio', cost: 0.1008 },
+      { resolution: '1080p', cost: 0.0896 }, { resolution: '1080p-audio', cost: 0.1344 },
+      { resolution: '4k', cost: 0.4286 }, { resolution: '4k-audio', cost: 0.4286 },
+    ],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['720p', '1080p', '4k'],
     aspectRatios: ['16:9', '9:16', '1:1'] },
+  // First frame only (no last frame or references); aspect ratio applies to text-to-video
   { name: 'Kling 3.0 Turbo (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
     t2vId: 'apimart/kling-3.0-turbo', i2vId: 'apimart/kling-3.0-turbo',
-    prices: [{ resolution: '720p', cost: 0.05 }, { resolution: '1080p', cost: 0.08 }],
-    durationMax: 15, durationOptions: ['3', '5', '8', '10', '15'], resolutions: ['720p', '1080p'],
+    prices: [{ resolution: '720p', cost: 0.1144 }, { resolution: '1080p', cost: 0.1432 }],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1'] },
+  // Omni / O1: references cited @image1 (→ <<<image_1>>> in the queue), first/last frame, one
+  // reference video (bills 0.1008 / 0.1344 per s at 720p / 1080p, not modeled)
   { name: 'Kling v3 Omni (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/kling-v3-omni', i2vId: 'apimart/kling-v3-omni', refId: 'apimart/kling-v3-omni',
-    prices: [{ resolution: 'std', cost: 0.08 }, { resolution: 'pro', cost: 0.12 }, { resolution: '4k', cost: 0.28 }],
-    durationMax: 15, durationOptions: ['3', '5', '8', '10', '15'], resolutions: ['std', 'pro', '4k'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    t2vId: 'apimart/kling-v3-omni', i2vId: 'apimart/kling-v3-omni', fflfId: 'apimart/kling-v3-omni', refId: 'apimart/kling-v3-omni',
+    prices: [
+      { resolution: '720p', cost: 0.0672 }, { resolution: '720p-audio', cost: 0.0896 },
+      { resolution: '1080p', cost: 0.0896 }, { resolution: '1080p-audio', cost: 0.112 },
+      { resolution: '4k', cost: 0.4286 }, { resolution: '4k-audio', cost: 0.4286 },
+    ],
+    durationMax: 15, durationOptions: secondsRange(3, 15), resolutions: ['720p', '1080p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16', '1:1'],
+    refTags: { image: '@image%d' } },
   { name: 'Kling Video O1 (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/kling-video-o1', i2vId: 'apimart/kling-video-o1', refId: 'apimart/kling-video-o1',
-    prices: [{ resolution: '720p', cost: 0.10 }, { resolution: '1080p', cost: 0.18 }],
-    durationMax: 15, durationOptions: ['5', '10', '15'], resolutions: ['720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    t2vId: 'apimart/kling-video-o1', i2vId: 'apimart/kling-video-o1', fflfId: 'apimart/kling-video-o1', refId: 'apimart/kling-video-o1',
+    prices: [{ resolution: '720p', cost: 0.0672 }, { resolution: '1080p', cost: 0.0896 }],
+    durationMax: 10, durationOptions: ['5', '10'], resolutions: ['720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16', '1:1'],
+    refTags: { image: '@image%d' } },
+  // Vidu Q3 Pro / Turbo: text, first frame or first + last frame (aspect ratio only without images)
   { name: 'Vidu Q3 Pro (APIMart)', category: 'Vidu', unit: 's', provider: 'apimart',
     t2vId: 'apimart/vidu-q3-pro', i2vId: 'apimart/vidu-q3-pro', fflfId: 'apimart/vidu-q3-pro',
-    prices: [{ resolution: '540p', cost: 0.03 }, { resolution: '720p', cost: 0.04 }, { resolution: '1080p', cost: 0.08 }],
-    durationMax: 16, durationOptions: ['4', '8', '12', '16'], resolutions: ['540p', '720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '540p', cost: 0.056 }, { resolution: '720p', cost: 0.12 }, { resolution: '1080p', cost: 0.128 }],
+    durationMax: 16, durationOptions: secondsRange(1, 16), resolutions: ['540p', '720p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '4:3', '3:4', '1:1'] },
   { name: 'Vidu Q3 Turbo (APIMart)', category: 'Vidu', unit: 's', provider: 'apimart',
     t2vId: 'apimart/vidu-q3-turbo', i2vId: 'apimart/vidu-q3-turbo', fflfId: 'apimart/vidu-q3-turbo',
-    prices: [{ resolution: '540p', cost: 0.02 }, { resolution: '720p', cost: 0.03 }, { resolution: '1080p', cost: 0.06 }],
-    durationMax: 16, durationOptions: ['4', '8', '12', '16'], resolutions: ['540p', '720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
-  { name: 'Vidu Q3 Mix (APIMart)', category: 'Vidu', unit: 's', provider: 'apimart',
+    prices: [{ resolution: '540p', cost: 0.032 }, { resolution: '720p', cost: 0.048 }, { resolution: '1080p', cost: 0.056 }],
+    durationMax: 16, durationOptions: secondsRange(1, 16), resolutions: ['540p', '720p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '4:3', '3:4', '1:1'] },
+  // Vidu Q3 (viduq3): reference-to-video only, 1-7 images required
+  { name: 'Vidu Q3 Referencias (APIMart)', category: 'Vidu', unit: 's', provider: 'apimart',
     t2vId: 'apimart/vidu-q3', i2vId: 'apimart/vidu-q3', refId: 'apimart/vidu-q3',
-    prices: [{ resolution: '540p', cost: 0.025 }, { resolution: '720p', cost: 0.035 }, { resolution: '1080p', cost: 0.07 }],
-    durationMax: 16, durationOptions: ['4', '8', '12', '16'], resolutions: ['540p', '720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '540p', cost: 0.04 }, { resolution: '720p', cost: 0.08 }, { resolution: '1080p', cost: 0.1 }],
+    durationMax: 16, durationOptions: secondsRange(3, 16), resolutions: ['540p', '720p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '4:3', '3:4', '1:1'] },
+  // Grok Imagine (official channel): 480p / 720p; an attached video is edited (prompt only)
   { name: 'Grok Imagine Video (APIMart)', category: 'xAI', unit: 's', provider: 'apimart',
     t2vId: 'apimart/grok-imagine-video', i2vId: 'apimart/grok-imagine-video',
-    prices: [{ resolution: '720p', cost: 0.05 }, { resolution: '1080p', cost: 0.09 }],
-    durationMax: 15, durationOptions: ['5', '10', '15'], resolutions: ['720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '480p', cost: 0.04 }, { resolution: '720p', cost: 0.056 }],
+    durationMax: 15, durationOptions: secondsRange(1, 15), resolutions: ['480p', '720p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3'] },
+  // Pixverse v6: one image = i2v, FF + LF (5 or 8 s), 2-7 images = multi-reference; a video is
+  // extended only when it was generated with Pixverse v6 on APIMart (extend_from_task_id)
   { name: 'Pixverse v6 (APIMart)', category: 'Pixverse', unit: 's', provider: 'apimart',
     t2vId: 'apimart/pixverse-v6', i2vId: 'apimart/pixverse-v6', fflfId: 'apimart/pixverse-v6', refId: 'apimart/pixverse-v6', extendId: 'apimart/pixverse-v6',
-    prices: [{ resolution: '360p', cost: 0.02 }, { resolution: '540p', cost: 0.03 }, { resolution: '720p', cost: 0.04 }, { resolution: '1080p', cost: 0.08 }],
-    durationMax: 15, durationOptions: ['3', '5', '8', '10', '15'], resolutions: ['360p', '540p', '720p', '1080p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [
+      { resolution: '360p', cost: 0.016 }, { resolution: '360p-audio', cost: 0.024 },
+      { resolution: '540p', cost: 0.024 }, { resolution: '540p-audio', cost: 0.032 },
+      { resolution: '720p', cost: 0.032 }, { resolution: '720p-audio', cost: 0.04 },
+      { resolution: '1080p', cost: 0.064 }, { resolution: '1080p-audio', cost: 0.08 },
+    ],
+    durationMax: 15, durationOptions: secondsRange(1, 15), resolutions: ['360p', '540p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '2:3', '3:2', '21:9'] },
+  // Gemini Omni 1.1 Flash Ext: billed per generation by duration (calcVideoCost has the table);
+  // 1 image = frame, 1 or 3 = references; a video replaces the duration
   { name: 'Gemini Omni 1.1 Flash Ext (APIMart)', category: 'Google', unit: 's', provider: 'apimart',
     t2vId: 'apimart/gemini-omni-1.1-flash-ext', i2vId: 'apimart/gemini-omni-1.1-flash-ext', refId: 'apimart/gemini-omni-1.1-flash-ext',
-    prices: [{ resolution: '720p', cost: 0.12 }, { resolution: '1080p', cost: 0.20 }, { resolution: '4k', cost: 0.40 }],
-    durationMax: 10, durationOptions: ['4', '6', '8', '10'], resolutions: ['720p', '1080p', '4k'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '360p', cost: 0.0225 }, { resolution: '720p', cost: 0.04 }, { resolution: '1080p', cost: 0.04 }, { resolution: '4k', cost: 0.09 }],
+    durationMax: 10, durationOptions: ['4', '6', '8', '10'], resolutions: ['360p', '720p', '1080p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16'] },
+  // Gemini Omni 1.1 Flash / Flash Preview: no duration field (10 s clips); a video is edited
   { name: 'Gemini Omni 1.1 Flash (APIMart)', category: 'Google', unit: 's', provider: 'apimart',
-    t2vId: 'apimart/gemini-omni-1.1-flash', i2vId: 'apimart/gemini-omni-1.1-flash', fflfId: 'apimart/gemini-omni-1.1-flash', refId: 'apimart/gemini-omni-1.1-flash', extendId: 'apimart/gemini-omni-1.1-flash',
-    prices: [{ resolution: '360p', cost: 0.10 }, { resolution: '720p', cost: 0.15 }, { resolution: '1080p', cost: 0.25 }, { resolution: '4k', cost: 0.50 }],
-    durationMax: 10, durationOptions: ['3', '5', '8', '10'], resolutions: ['360p', '720p', '1080p', '4k'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    t2vId: 'apimart/gemini-omni-1.1-flash', i2vId: 'apimart/gemini-omni-1.1-flash', fflfId: 'apimart/gemini-omni-1.1-flash', refId: 'apimart/gemini-omni-1.1-flash',
+    prices: [{ resolution: '360p', cost: 0.0296 }, { resolution: '720p', cost: 0.088 }, { resolution: '1080p', cost: 0.132 }, { resolution: '4k', cost: 0.264 }],
+    durationMax: 10, durationOptions: ['10'], resolutions: ['360p', '720p', '1080p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16'] },
   { name: 'Gemini Omni Flash (APIMart)', category: 'Google', unit: 's', provider: 'apimart',
     t2vId: 'apimart/gemini-omni-flash-preview', i2vId: 'apimart/gemini-omni-flash-preview', refId: 'apimart/gemini-omni-flash-preview',
-    prices: [{ resolution: '720p', cost: 0.10 }],
-    durationMax: 10, durationOptions: ['3', '5', '8', '10'], resolutions: ['720p'],
-    aspectRatios: ['16:9', '9:16', '1:1'] },
+    prices: [{ resolution: '720p', cost: 0.088 }],
+    durationMax: 10, durationOptions: ['10'], resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 1,
+    aspectRatios: ['16:9', '9:16'] },
   // APIMart Kling V4: one entry routes t2v / i2v (FF-LF + keyframes) / references by input.
   // Video/audio refs must be public URLs (APIMart only uploads images).
   { name: 'Kling V4 (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
@@ -1739,6 +1980,8 @@ export interface CostContext {
   draft?: boolean
   /** P-Video 2 Pro generation mode: quality | speed | cost */
   pvMode?: string
+  /** Image quality, for models with qualityCostFactors */
+  quality?: string
 }
 
 // P-Video 2 Pro $/s by resolution and mode (list prices, Oct 2026). With any reference the
@@ -1852,7 +2095,12 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
   // (Motion Transfer trims sources longer than 30 s — Light 15 s — so durationMax caps it there)
   if (model.durationFromInputVideo) {
     const secs = Math.ceil(ctx.inputVideoSeconds || 0)
-    return model.t2vId?.includes('motion-transfer') && model.durationMax ? Math.min(secs, model.durationMax) : secs
+    if (model.t2vId?.includes('motion-transfer') && model.durationMax) return Math.min(secs, model.durationMax)
+    // APIMart Kling V4 Edit trims the source to its first 30 s
+    if (model.t2vId === 'apimart/kling-v4/edit') return Math.min(secs, 30)
+    // HappyWan Edit: source videos total at most 45 s
+    if (isHappyWanModel(model)) return Math.min(secs, 45)
+    return secs
   }
   if ((model.t2vId?.startsWith('kling-3') || model.t2vId?.startsWith('kling-video/v3') || model.t2vId?.startsWith('klingai/kling-3')) && ctx.multiSceneSeconds && ctx.multiSceneSeconds.length > 0) {
     return ctx.multiSceneSeconds.reduce((s, x) => s + x, 0)
@@ -1869,14 +2117,18 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
 // - fal.ai MiniMax H3 / H3 Max: first 5/4 reference images free, +$0.08/$0.02 per extra image
 // - KIE MiniMax H3: Total = Unit Price × (Generated + Input Video Duration) + Additional Image Cost
 //   (first 5 images free, +$0.02 per extra image; audio input free)
-// - Seedance 2.5 (Higgsfield): Token-metered pricing.
-//   Billable video tokens = ceil((input video seconds + generated video seconds) × output width × output height × 24 fps / 1024).
-//   At 480p or 720p: $0.0214 per 1,000 video tokens.
+// - Seedance 2.5 (Higgsfield, open.higgsfield.ai 2026-11-27): rate × output seconds. Text/image-to-video
+//   $0.1177 / $0.2647 / $0.6518 per second at 480p / 720p / 1080p; reference-to-video (any image,
+//   video or audio reference) $0.1387 / $0.3264 / $0.7858.
 // - Seedance 2.0 (Higgsfield): Token-metered pricing.
 //   Billable video tokens = ceil(generated video seconds × output width × output height × 24 fps / 1024).
 //   Per 1,000 video tokens: 480p/720p/1080p $0.014, 4K $0.008.
 // - Seedance 2.5 (MachGen): flat rate per output second; with an input video the
-//   `costWithVideoInput` rate applies to input + output seconds. Draft = 480p.
+//   `costWithVideoInput` rate applies to input + output seconds, at least 5/3 × output, rounded
+//   up to whole seconds (machgen.ai/pricing). Draft = 480p.
+/** Seedance 2.5 reference-to-video on Higgsfield, $ per output second (open.higgsfield.ai, 2026-11-27) */
+const HIGGSFIELD_SEEDANCE25_REF_RATES: Record<string, number> = { '480p': 0.1387, '720p': 0.3264, '1080p': 0.7858 }
+
 export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
   if (ctx.resolution === SEEDANCE_DRAFT_RES) ctx = { ...ctx, resolution: '480p' }
 
@@ -1888,8 +2140,14 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
     // Kling 4.0 bills max(output × 2, input + output) seconds
     const outputSecs = resolveVideoDuration(model, ctx)
     const billsMaxInput = ['kling-4.0/', 'klingai/kling-4.0', 'kling/v4/', 'kwaivgi/kling-v4.0', 'apimart/kling-v4'].some(p => model.t2vId?.startsWith(p))
-    const billedInputSecs = billsMaxInput ? Math.max(outputSecs, inputVideoSecs) : inputVideoSecs
-    const baseDollars = videoInputEntry.costWithVideoInput! * (outputSecs + billedInputSecs)
+    // APIMart Kling V4 sums the input clips, rounds up and caps them at 30 s
+    const inputSecs = model.t2vId?.startsWith('apimart/kling-v4') ? Math.min(30, Math.ceil(inputVideoSecs)) : inputVideoSecs
+    const billedInputSecs = billsMaxInput ? Math.max(outputSecs, inputSecs) : inputSecs
+    // MachGen: input + output seconds, at least 5/3 × the output, rounded up to whole seconds
+    const billedSecs = model.provider === 'machgen'
+      ? Math.max(Math.ceil(outputSecs + billedInputSecs), Math.ceil(outputSecs * 5 / 3))
+      : outputSecs + billedInputSecs
+    const baseDollars = videoInputEntry.costWithVideoInput! * billedSecs
     const totalDollars = baseDollars * (ctx.batchSize || 1)
     return {
       perUnitCredits: Math.round(baseDollars * CREDITS_PER_DOLLAR),
@@ -1900,11 +2158,13 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
   }
 
   if (model.t2vId === 'bytedance/seedance-2.5/text-to-video') {
-    const dur = ctx.requestedSeconds || 5
-    const totalSeconds = dur + (ctx.inputVideoSeconds || 0)
-    const { width, height } = getSeedance20Dimensions(ctx.resolution, ctx.aspectRatio)
-    const billableTokens = Math.ceil((totalSeconds * width * height * 24) / 1024)
-    const baseDollars = (billableTokens / 1000) * 0.0214
+    // Higgsfield: the queue sends any reference (image, video or audio) to reference-to-video
+    const isRef = (ctx.imageCount || 0) > 0 || (ctx.inputVideoSeconds || 0) > 0 || (ctx.audioRefSeconds || 0) > 0
+    const res = (ctx.resolution || '720p').toLowerCase()
+    const rate = isRef
+      ? (HIGGSFIELD_SEEDANCE25_REF_RATES[res] ?? HIGGSFIELD_SEEDANCE25_REF_RATES['720p'])
+      : (model.prices.find(p => p.resolution.toLowerCase() === res) ?? model.prices.find(p => p.resolution === '720p'))?.cost ?? 0
+    const baseDollars = rate * (ctx.requestedSeconds || 5)
     const totalDollars = baseDollars * (ctx.batchSize || 1)
     return {
       perUnitCredits: Math.round(baseDollars * CREDITS_PER_DOLLAR),
@@ -1949,11 +2209,41 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
     }
   }
 
+  if (model.t2vId === 'apimart/gemini-omni-1.1-flash-ext') {
+    // APIMart omni-flash-ext: billed per generation by duration; with a video, per source second
+    const res = (ctx.resolution || '720p').toLowerCase()
+    const tier = res === '360p' ? '360p' : res === '4k' ? '4k' : 'hd'
+    const inputSecs = ctx.inputVideoSeconds || 0
+    let baseDollars: number
+    if (inputSecs > 0) {
+      const perSecond: Record<string, number> = { '360p': 0.04, hd: 0.08, '4k': 0.24 }
+      baseDollars = perSecond[tier] * inputSecs
+    } else {
+      const byDuration: Record<string, Record<number, number>> = {
+        '360p': { 4: 0.15, 6: 0.175, 8: 0.2, 10: 0.225 },
+        hd: { 4: 0.25, 6: 0.3, 8: 0.35, 10: 0.4 },
+        '4k': { 4: 0.75, 8: 0.85, 6: 0.8, 10: 0.9 },
+      }
+      const dur = Number(ctx.requestedSeconds) || 6
+      const nearest = [4, 6, 8, 10].reduce((best, d) => (Math.abs(d - dur) < Math.abs(best - dur) ? d : best), 6)
+      baseDollars = byDuration[tier][nearest]
+    }
+    const totalDollars = baseDollars * (ctx.batchSize || 1)
+    return {
+      perUnitCredits: Math.round(baseDollars * CREDITS_PER_DOLLAR),
+      totalCredits: Math.round(totalDollars * CREDITS_PER_DOLLAR),
+      perUnitDollars: baseDollars,
+      totalDollars,
+    }
+  }
+
   if (pVideo2Variant(model.t2vId) === 'p-video-2-pro') return calcPVideo2ProCost(ctx)
 
   const duration = resolveVideoDuration(model, ctx)
   // P-Video 2 draft: 60% of the standard rate ($0.015 / $0.03 per second)
-  const draftFactor = pVideo2Variant(model.t2vId) === 'p-video-2' && ctx.draft ? 0.6 : 1
+  const draftFactor = (pVideo2Variant(model.t2vId) === 'p-video-2' && ctx.draft ? 0.6 : 1)
+    // Token-billed images (GPT Image 2.6): listed at high quality, scaled by the chosen one
+    * (ctx.quality && model.qualityCostFactors?.[ctx.quality] || 1)
   const fullBase = calcCost(model, ctx.resolution, duration, ctx.batchSize || 1)
   const base = draftFactor === 1 ? fullBase : {
     perUnitCredits: Math.round(fullBase.perUnitDollars * draftFactor * CREDITS_PER_DOLLAR),
@@ -1972,7 +2262,13 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
     if (model.t2vId?.startsWith('minimax-h3/')) {
       surcharge += Math.max(0, imageCount - 5) * 0.02
     }
-    surcharge += (ctx.inputVideoSeconds || 0) * base.perUnitDollars
+    // Unit price × input video seconds, per generation
+    surcharge += (ctx.inputVideoSeconds || 0) * unitPrice(model, ctx.resolution) * (ctx.batchSize || 1)
+  }
+  // HappyWan: input video seconds (references, edit / extend source; 45 s at most) at their own rate
+  const inputVideoRate = model.prices.find(p => p.resolution.toLowerCase() === (ctx.resolution || '').toLowerCase())?.inputVideoCost
+  if (inputVideoRate != null) {
+    surcharge += Math.min(45, Math.ceil(ctx.inputVideoSeconds || 0)) * inputVideoRate * (ctx.batchSize || 1)
   }
   if (model.t2vId?.startsWith('higgsfield/genjutsu-light/')) {
     // Genjutsu Light bills output + input video seconds; the input is the same trimmed source,
@@ -1982,6 +2278,10 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
   if (model.provider === 'higgsfield' && model.t2vId?.startsWith('minimax/h3/')) {
     // MiniMax H3 (Higgsfield) reference-to-video: first 5 reference images free, +$0.08 per extra image
     surcharge += Math.max(0, imageCount - 5) * 0.08
+  }
+  if (model.t2vId === 'apimart/minimax-h3') {
+    // APIMart H3: first 5 reference images included, then $0.0229 each
+    surcharge += Math.max(0, imageCount - 5) * 0.0229
   }
   if (model.t2vId === 'apimart/MiniMax-H3-Max') {
     // APIMart H3 Max: first 2 images (frames + refs) free, then $0.0571 each; reference video per source second

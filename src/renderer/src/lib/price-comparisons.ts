@@ -59,6 +59,20 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     resolutions: ['480p', '768p', '1080p', '2k', '4k'],
   },
   {
+    id: 'happywan',
+    name: 'HappyWan (Wan 4.0)',
+    kind: 'video',
+    modelIds: ['happywan/video', 'alibaba/happy-wan/text-to-video', 'apimart/happywan', 'machgen/HappyWan/t2v'],
+    resolutions: ['480p', '720p', '1080p'],
+  },
+  {
+    id: 'happywan-prime',
+    name: 'HappyWan Prime',
+    kind: 'video',
+    modelIds: ['happywan/video-prime', 'alibaba/happy-wan/prime/text-to-video', 'apimart/happywan-prime', 'machgen/HappyWan-Prime/t2v'],
+    resolutions: ['480p', '720p', '1080p'],
+  },
+  {
     id: 'kling-4.0',
     name: 'Kling 4.0',
     kind: 'video',

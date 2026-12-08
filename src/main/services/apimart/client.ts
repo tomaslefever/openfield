@@ -167,6 +167,27 @@ export class ApimartApiClient {
     return res.url
   }
 
+  /**
+   * Uploads a local video (MP4/MOV/WebM, max 50 MB) or audio (MP3/WAV/M4A, max 15 MB) file and
+   * returns its public URL (docs.apimart.ai/en/api-reference/uploads/videos, /audios). The 3-day
+   * tier is the free one; without retention_days the console default applies, which may be paid.
+   */
+  async uploadMedia(filePath: string, kind: 'video' | 'audio', mime?: string | null): Promise<string> {
+    const buffer = await fs.readFile(filePath)
+    const type = mime || (kind === 'video' ? 'video/mp4' : 'audio/mpeg')
+    const formData = new FormData()
+    formData.append('file', new Blob([new Uint8Array(buffer)], { type }), path.basename(filePath))
+
+    const res = await this.request<ApimartUploadResponse>(`/v1/uploads/${kind === 'video' ? 'videos' : 'audios'}?retention_days=3`, {
+      method: 'POST',
+      body: formData,
+    })
+    if (!res?.url) {
+      throw new Error(`APIMart ${kind} upload succeeded but returned no url: ${JSON.stringify(res)}`)
+    }
+    return res.url
+  }
+
   async downloadAsset(url: string): Promise<Buffer> {
     const res = await fetch(url, {
       headers: {

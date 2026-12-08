@@ -12,8 +12,8 @@ export const IMAGE_MODELS = [
   { id: 'gpt-image-2-5-sunburst-image-to-image', name: 'GPT Image 2.5 Sunburst I2I', cost: 0.03, unit: 'img', category: 'OpenAI',
     prices: { '1K': 0.03, '2K': 0.05, '4K': 0.08 } },
   // GPT Image 2.6 Flare / Sunburst bill by tokens on KIE (image output $27 per 1M tokens, image
-  // input $7.20, text input $4.50). KIE has no quality field; per-image prices are estimated at
-  // high quality (OpenAI token counts × 0.9) until a real run confirms them.
+  // input $7.20, text input $4.50). Per-image prices are estimated at high quality (OpenAI token
+  // counts × 0.9) until a real run confirms them; KIE's default quality is medium (≈ 0.7×).
   // Economy is a flat 5 credits ($0.025) per 1K image, 1K only.
   { id: 'gpt-image-2-6/flare-text-to-image', name: 'GPT Image 2.6 Flare', cost: 0.117, unit: 'img', category: 'OpenAI',
     prices: { '1K': 0.117, '2K': 0.45, '4K': 0.90 } },
@@ -101,6 +101,24 @@ export const VIDEO_MODELS = [
     prices: { '480P': 0.04, '720P': 0.08, '1080P': 0.16, '480p': 0.04, '720p': 0.08, '1080p': 0.16 }, chargesVideoInput: true },
   { id: 'wan-3-0-video', name: 'Wan 3.0', cost: 0.16, unit: 's', category: 'Wan',
     prices: { '480P': 0.04, '720P': 0.08, '1080P': 0.16, '480p': 0.04, '720p': 0.08, '1080p': 0.16 }, chargesVideoInput: true },
+  // HappyWan (Wan 4.0, kie.ai/pricing 2026-12-07): 10 / 20 / 40 credits per second; input video
+  // seconds are billed at the same rate. Prime: 13.6 / 28 / 56 credits, input video 8.16 / 16.8 / 33.6.
+  // /edit and /extend are the same model with reference_task_type set (edit follows the source length).
+  { id: 'happywan/video', name: 'HappyWan', cost: 0.20, unit: 's', category: 'Wan',
+    prices: { '480P': 0.05, '720P': 0.10, '1080P': 0.20, '480p': 0.05, '720p': 0.10, '1080p': 0.20 }, chargesVideoInput: true },
+  { id: 'happywan/video/edit', name: 'HappyWan Edit', cost: 0.20, unit: 's', category: 'Wan',
+    prices: { '480P': 0.05, '720P': 0.10, '1080P': 0.20, '480p': 0.05, '720p': 0.10, '1080p': 0.20 }, chargesVideoInput: true, outputFollowsInputVideo: true },
+  { id: 'happywan/video/extend', name: 'HappyWan Extend', cost: 0.20, unit: 's', category: 'Wan',
+    prices: { '480P': 0.05, '720P': 0.10, '1080P': 0.20, '480p': 0.05, '720p': 0.10, '1080p': 0.20 }, chargesVideoInput: true },
+  { id: 'happywan/video-prime', name: 'HappyWan Prime', cost: 0.28, unit: 's', category: 'Wan',
+    prices: { '480P': 0.068, '720P': 0.14, '1080P': 0.28, '480p': 0.068, '720p': 0.14, '1080p': 0.28 },
+    inputVideoPrices: { '480P': 0.0408, '720P': 0.084, '1080P': 0.168, '480p': 0.0408, '720p': 0.084, '1080p': 0.168 }, chargesVideoInput: true },
+  { id: 'happywan/video-prime/edit', name: 'HappyWan Prime Edit', cost: 0.28, unit: 's', category: 'Wan',
+    prices: { '480P': 0.068, '720P': 0.14, '1080P': 0.28, '480p': 0.068, '720p': 0.14, '1080p': 0.28 },
+    inputVideoPrices: { '480P': 0.0408, '720P': 0.084, '1080P': 0.168, '480p': 0.0408, '720p': 0.084, '1080p': 0.168 }, chargesVideoInput: true, outputFollowsInputVideo: true },
+  { id: 'happywan/video-prime/extend', name: 'HappyWan Prime Extend', cost: 0.28, unit: 's', category: 'Wan',
+    prices: { '480P': 0.068, '720P': 0.14, '1080P': 0.28, '480p': 0.068, '720p': 0.14, '1080p': 0.28 },
+    inputVideoPrices: { '480P': 0.0408, '720P': 0.084, '1080P': 0.168, '480p': 0.0408, '720p': 0.084, '1080p': 0.168 }, chargesVideoInput: true },
   { id: 'hailuo/02-text-to-video-pro', name: 'Hailuo 2 Pro', cost: 0.06, unit: 's', category: 'Hailuo' },
   { id: 'minimax-h3/text-to-video', name: 'MiniMax H3', cost: 0.04, unit: 's', category: 'MiniMax',
     prices: { '768P': 0.04, '2K': 0.065 }, imageCost: 0.02, freeImages: 5, chargesVideoInput: true },
@@ -182,10 +200,14 @@ export function getEstimatedCost(modelId: string, options?: CostEstimateOptions 
   }
   // Billed for the source video's length: upscaling, and Gemini Omni 1.2 Flash editing
   const billsInputVideo = (modelId === 'video/upscale' || modelId === 'google/gemini-omni-flash-1-2') && (opts.inputVideoSeconds || 0) > 0
-  if (model.unit === 's' && (opts.duration != null || billsInputVideo)) {
+  if (model.unit === 's' && (opts.duration != null || billsInputVideo || model.outputFollowsInputVideo)) {
     const inputSeconds = model.chargesVideoInput ? (opts.inputVideoSeconds || 0) : 0
-    const outputSeconds = billsInputVideo ? Math.min(modelId === 'video/upscale' ? 60 : 15, opts.inputVideoSeconds || 0) : (opts.duration || 0)
-    let total = rate * (outputSeconds + inputSeconds)
+    const outputSeconds = billsInputVideo ? Math.min(modelId === 'video/upscale' ? 60 : 15, opts.inputVideoSeconds || 0)
+      // HappyWan Edit: the output follows the source video
+      : model.outputFollowsInputVideo ? (opts.inputVideoSeconds || 0) : (opts.duration || 0)
+    // HappyWan Prime bills input video seconds at their own rate
+    const inputRate = model.inputVideoPrices?.[(opts.resolution || '').toUpperCase()] ?? rate
+    let total = rate * outputSeconds + inputRate * inputSeconds
     if (model.imageCost && opts.imageCount) {
       total += Math.max(0, opts.imageCount - (model.freeImages ?? 0)) * model.imageCost
     }
