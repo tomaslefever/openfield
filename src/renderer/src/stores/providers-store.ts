@@ -6,6 +6,7 @@ export type ProviderId =
   | 'replicate'
   | 'fal'
   | 'elevenlabs'
+  | 'byteplus'
   | 'machgen'
   | 'higgsfield'
   | 'apimart'
@@ -117,6 +118,15 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     keyName: 'elevenlabsApiKey',
     keyPlaceholder: 'sk_... (ElevenLabs API key)',
     helperUrl: 'https://elevenlabs.io/app/settings/api-keys',
+    category: 'media',
+  },
+  {
+    id: 'byteplus',
+    label: 'BytePlus',
+    description: 'Seed TTS 3.0 (ByteDance): clonación de voz con etiquetas de emoción, en Voice Studio → Clonar voz',
+    keyName: 'byteplusApiKey',
+    keyPlaceholder: 'API Key de BytePlus (consola → Settings → API Keys)',
+    helperUrl: 'https://console.byteplus.com',
     category: 'media',
   },
   // Modelos de Lenguaje (LLM)

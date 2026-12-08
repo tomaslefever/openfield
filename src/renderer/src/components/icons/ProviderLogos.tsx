@@ -6,6 +6,7 @@ export type ProviderId =
   | 'replicate'
   | 'fal'
   | 'elevenlabs'
+  | 'byteplus'
   | 'machgen'
   | 'higgsfield'
   | 'klingai'
@@ -401,9 +402,20 @@ export function PrunaLogo({ size = 16, className = '', ...props }: ProviderLogoP
   )
 }
 
+/** BytePlus (Seed TTS): a plain speech-waveform glyph, not the company's mark */
+export function BytePlusLogo({ size = 16, className = '', ...props }: ProviderLogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={`shrink-0 ${className}`} {...props}>
+      <rect width="24" height="24" rx="5.5" fill="#1D4ED8" />
+      <path d="M5 10.5v3M8.5 7.5v9M12 9v6M15.5 6v12M19 10.5v3" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export function ProviderLogo({ provider, size = 16, className = '' }: ProviderLogoComponentProps) {
   const norm = (provider || 'kie').toLowerCase()
 
+  if (norm === 'byteplus') return <BytePlusLogo size={size} className={className} />
   if (norm === 'apimart') return <ApimartLogo size={size} className={className} />
   if (norm === 'klingai') return <KlingLogo size={size} className={className} />
   if (norm === 'pruna') return <PrunaLogo size={size} className={className} />

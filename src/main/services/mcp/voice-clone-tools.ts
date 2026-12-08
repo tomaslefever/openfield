@@ -1,18 +1,29 @@
 import { notifyAssetsChanged } from '../../ipc/assets'
-import { USD_PER_1K_CHARS, CLONE_LANGUAGES, hasFalKey, listClonedVoices, synthesizeClonedSpeech } from '../voice-clone-service'
+import { CLONE_LANGUAGES, hasFalKey, listClonedVoices, synthesizeClonedSpeech } from '../voice-clone-service'
 import { transcribeFile } from '../transcription-service'
 import { assetMediaPath } from '../../ipc/transcription'
+import { readSetting } from '../../ipc/helpers'
 import { type McpTool, ToolInputError, READ_ONLY, GENERATE, str, optStr } from './types'
 
 /*
- * Lines in the user's cloned voices (Voice Studio → Clonar voz, fal Qwen3-TTS 1.7B) for agents.
- * Cloning itself stays in the app: the user picks the reference and confirms who it belongs to.
+ * Lines in the user's cloned voices (Voice Studio → Clonar voz: fal Qwen3-TTS 1.7B, Replicate
+ * Qwen3-TTS, ElevenLabs Instant Voice Cloning or BytePlus Seed TTS 3.0) for agents. Cloning itself
+ * stays in the app: the user picks the reference and confirms who it belongs to.
  */
 
 const MAX_LINES = 40
 
 function requireKey() {
   if (!hasFalKey()) throw new ToolInputError('fal.ai has no API key in the app: add it in Providers.')
+}
+
+const KEY_BY_PROVIDER: Record<string, string> = { fal: 'falApiKey', replicate: 'replicateApiKey', elevenlabs: 'elevenlabsApiKey', byteplus: 'byteplusApiKey' }
+
+/** The key the voice's engine needs (fal, Replicate, ElevenLabs or BytePlus) */
+function requireVoiceKey(voice: { provider: string; providerLabel: string }) {
+  if (!readSetting(KEY_BY_PROVIDER[voice.provider] || 'falApiKey')) {
+    throw new ToolInputError(`${voice.providerLabel} has no API key in the app: add it in Providers.`)
+  }
 }
 
 export function getVoiceCloneTools(): McpTool[] {
@@ -47,24 +58,29 @@ export function getVoiceCloneTools(): McpTool[] {
     {
       name: 'cloned_voice_list',
       title: 'List cloned voices',
-      description: 'List the voices the user cloned in Voice Studio (fal.ai Qwen3-TTS 1.7B). Use the id as voice_id in cloned_voice_generate. New voices are cloned by the user in the app (Voice Studio → Clonar voz).',
+      description: 'List the voices the user cloned in Voice Studio (fal.ai Qwen3-TTS 1.7B, Replicate Qwen3-TTS, ElevenLabs Instant Voice Cloning or BytePlus Seed TTS 3.0), each with its engine, price per 1,000 characters and whether it reads audio tags. Use the id as voice_id in cloned_voice_generate. New voices are cloned by the user in the app (Voice Studio → Clonar voz).',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: READ_ONLY,
       handler: async () => {
         const voices = listClonedVoices().map((v) => ({
           id: v.id,
           name: v.name,
+          engine: v.engine,
+          provider: v.providerLabel,
+          model: v.engineLabel,
+          usdPer1kChars: v.usdPer1kChars,
+          audioTags: v.audioTags,
           language: v.language,
           referenceSeconds: v.referenceSeconds,
           referenceText: v.referenceText,
         }))
-        return { count: voices.length, voices, usdPer1kChars: USD_PER_1K_CHARS }
+        return { count: voices.length, voices }
       },
     },
     {
       name: 'cloned_voice_generate',
       title: 'Generate voice lines (cloned voice)',
-      description: `Text-to-speech in one of the user's cloned voices (cloned_voice_list) with fal.ai Qwen3-TTS 1.7B, one library audio asset per line (prompt = the line; the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Costs about $${USD_PER_1K_CHARS} per 1,000 characters on the user's fal.ai account: call with estimate_only: true first.`,
+      description: "Text-to-speech in one of the user's cloned voices (cloned_voice_list) with the engine it was cloned on (fal.ai or Replicate Qwen3-TTS, ElevenLabs, or BytePlus Seed TTS 3.0), one library audio asset per line (prompt = the line; the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Voices with audioTags: true (Seed TTS 3.0) read English audio tags in square brackets inside the text — emotion or delivery before the words ([whispering], [excited], [sarcastic], [slow]), sounds where they happen ([laughs], [sighs], [clears throat]) — and take `instructions` for the overall style; tags count as characters. Costs the voice's usdPer1kChars (about $0.02–0.09 per 1,000 characters) on the user's provider account; a Seed TTS voice also costs $2 once, on its first line: call with estimate_only: true first.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -84,6 +100,7 @@ export function getVoiceCloneTools(): McpTool[] {
             description: `Up to ${MAX_LINES} lines`,
           },
           language: { type: 'string', enum: [...CLONE_LANGUAGES], description: "Defaults to the voice's language" },
+          instructions: { type: 'string', description: 'Seed TTS 3.0 voices only (audioTags: true): style for every line, in English, e.g. "Warm and natural" or "Tired, speaking quietly". Ignored by other engines.' },
           estimate_only: { type: 'boolean', description: 'Only return characters and estimated cost; nothing is generated or charged' },
         },
         required: ['voice_id', 'lines'],
@@ -100,26 +117,28 @@ export function getVoiceCloneTools(): McpTool[] {
         const language = optStr(args.language) || voice.language
 
         const characters = lines.reduce((n, l) => n + l.text.trim().length, 0)
-        const estimate = { lines: lines.length, characters, estimatedUsd: Math.round((characters / 1000) * USD_PER_1K_CHARS * 10000) / 10000 }
+        const estimate = { lines: lines.length, characters, estimatedUsd: Math.round((characters / 1000) * voice.usdPer1kChars * 10000) / 10000 }
+        const about = { id: voice.id, name: voice.name, engine: voice.engine, provider: voice.providerLabel }
         if (args.estimate_only === true) {
-          return { voice: { id: voice.id, name: voice.name }, language, ...estimate, note: 'Nothing was generated. Call again without estimate_only to run it.' }
+          return { voice: about, language, ...estimate, note: 'Nothing was generated. Call again without estimate_only to run it.' }
         }
-        requireKey()
+        requireVoiceKey(voice)
 
         const results: any[] = []
         for (const [i, line] of lines.entries()) {
           try {
-            const r = await synthesizeClonedSpeech({ voiceId, text: line.text, language, name: optStr(line.name), source: 'mcp' })
+            const r = await synthesizeClonedSpeech({ voiceId, text: line.text, language, name: optStr(line.name), source: 'mcp', instructions: optStr(args.instructions) })
             results.push({ index: i, text: line.text, ...r })
           } catch (err: any) {
             results.push({ index: i, text: line.text, error: err?.message || String(err) })
-            if (/API key|401|403/i.test(String(err?.message))) break
+            // Same failure for every line: a bad key or an account without balance
+            if (/API key|401|402|403|saldo|plan de ElevenLabs|no está registrada/i.test(String(err?.message))) break
           }
         }
         try { notifyAssetsChanged() } catch {}
         const ok = results.filter((r) => r.assetId)
         return {
-          voice: { id: voice.id, name: voice.name },
+          voice: about,
           language,
           generated: ok.length,
           failed: results.length - ok.length + (lines.length - results.length),
