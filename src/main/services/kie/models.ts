@@ -33,6 +33,9 @@ export const IMAGE_MODELS = [
   { id: 'nano-banana-2', name: 'Nano Banana 2', cost: 0.04, unit: 'img', category: 'Google' },
   { id: 'nano-banana-2-1', name: 'Nano Banana 2.1', cost: 0.02, unit: 'img', category: 'Google',
     prices: { '1K': 0.02, '2K': 0.03, '4K': 0.045 } },
+  // kie.ai/nano-banana-3 (2026-12-09): 4 / 6 / 9 / 18 credits; up to 14 reference images in image_input
+  { id: 'nano-banana-3', name: 'Nano Banana 3', cost: 0.02, unit: 'img', category: 'Google',
+    prices: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 } },
   { id: 'seedream/5-pro-text-to-image', name: 'Seedream 5 Pro', cost: 0.06, unit: 'img', category: 'Seedream' },
   { id: 'seedream/5-pro-image-to-image', name: 'Seedream 5 Pro I2I', cost: 0.06, unit: 'img', category: 'Seedream' },
   { id: 'seedream-5-pro-text-to-image', name: 'Seedream 5 Pro', cost: 0.06, unit: 'img', category: 'Seedream' },
@@ -58,6 +61,13 @@ export const AUDIO_MODELS = [
   { id: 'suno/V6', name: 'Suno V6', cost: 0.060, unit: 'img', category: 'Suno' },
   { id: 'suno/V6_MINI', name: 'Suno V6 Mini', cost: 0.060, unit: 'img', category: 'Suno' },
   { id: 'suno/V6_WILD', name: 'Suno V6 Wild', cost: 0.060, unit: 'img', category: 'Suno' },
+  // Seed Audio 1.5 (ByteDance, kie.ai/seed-audio-1-5, Dec 2026), per second of output audio:
+  // text-to-audio 0.45 credits, video-to-audio 2.7, video-dubbing 1.8 (the output follows the video);
+  // audio-separation 9 credits per minute of output, summed over every track (see kie/seed-audio.ts)
+  { id: 'bytedance/seed-audio-1-5-text-to-audio', name: 'Seed Audio 1.5 (KIE)', cost: 0.00225, unit: 's', category: 'ByteDance' },
+  { id: 'bytedance/seed-audio-1-5-video-to-audio', name: 'Seed Audio 1.5 Video to Audio (KIE)', cost: 0.0135, unit: 's', category: 'ByteDance' },
+  { id: 'bytedance/seed-audio-1-5-video-dubbing', name: 'Seed Audio 1.5 Video Dubbing (KIE)', cost: 0.009, unit: 's', category: 'ByteDance' },
+  { id: 'bytedance/seed-audio-1-5-audio-separation', name: 'Seed Audio 1.5 Audio Separation (KIE)', cost: 0.00075, unit: 's', category: 'ByteDance' },
 ] as const
 
 export const VIDEO_MODELS = [

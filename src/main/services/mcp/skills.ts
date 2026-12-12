@@ -13,13 +13,14 @@ import { type McpTool, ToolInputError, ToolContent, READ_ONLY, str, num, optStr 
  * vocabulary onto Openfield's models and tools.
  */
 
-export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator'] as const
+export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator'] as const
 export type SkillId = (typeof SKILL_IDS)[number]
 
 const SKILL_TITLES: Record<SkillId, string> = {
   'short-drama-screenwriter': 'Short Drama Screenwriter',
   'seedance-2-5-prompt-writer': 'Seedance 2.5 Prompt Writer',
   'ugc-reel-creator': 'UGC Reel Creator',
+  'avatar-creator': 'Avatar Creator',
 }
 
 const IDEA_BANK_HEADING = 'Idea bank'
@@ -79,6 +80,14 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '- Tools: generate (images and videos), wait_for_tasks, get_asset, import_asset, update_assets (tags, favorites), preview_assets, timeline_* (edit and export). Call search_prompt_library before the first generate (e.g. query "ugc smartphone handheld", model "nano-banana").',
     '- Model ids: images "Nano-Banana-2.1" with provider "machgen"; UGC videos "MiniMax-H3" with provider "machgen" (reference mode when references are attached and no start/end frame); dialogue or long takes "Seedance-2.5" (write those prompts with get_skill("seedance-2-5-prompt-writer")).',
     '- Build the reel with generate + timeline; for a longer piece with dialogue follow get_skill("short-drama-screenwriter").',
+    '',
+    CHARACTER_VIDEO_RULES,
+  ].join('\n'),
+  'avatar-creator': [
+    '## Openfield notes (read first)',
+    '',
+    '- This skill is written for Openfield. Tools: import_asset, update_assets, seed_audio_generate (voice cleaning: mode stem_separation), audio_transcribe, cloned_voice_engines / cloned_voice_generate, generate (images, talking takes with an audio reference), wait_for_tasks, recreate_generation, timeline_* (captions, ducking, layouts). Call search_prompt_library before the first generate.',
+    '- Prices in the skill are from December 2026: confirm them with get_service_models before quoting. Write long Seedance prompts with get_skill("seedance-2-5-prompt-writer").',
     '',
     CHARACTER_VIDEO_RULES,
   ].join('\n'),
@@ -222,8 +231,8 @@ export function getSkillTools(): McpTool[] {
       name: 'get_skill',
       title: 'Get writing skill',
       description:
-        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report). ' +
-        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt and the UGC creator before any UGC reel or social video. section returns only the sections whose heading contains that text.',
+        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs). ' +
+        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video and the avatar creator before any avatar, talking head or lip-sync piece. section returns only the sections whose heading contains that text.',
       inputSchema: {
         type: 'object',
         properties: {

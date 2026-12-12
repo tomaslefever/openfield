@@ -10,7 +10,9 @@ import { readSetting } from '../ipc/helpers'
 import { getAssetManager } from './asset-manager'
 import { getFFmpeg } from './ffmpeg'
 import { FalApiClient } from './fal'
+import { ApimartApiClient } from './apimart'
 import { VOICE_DEFAULTS, synthesizeSpeech } from './voice-service'
+import { getActiveWorkspaceId } from './workspace-service'
 
 /*
  * Voice cloning in Voice Studio → "Clonar voz". One reference clip (kept on disk next to the
@@ -30,6 +32,11 @@ import { VOICE_DEFAULTS, synthesizeSpeech } from './voice-service'
  *                         the account (its speaker_id is kept in embedding_url)
  *                      2. POST /api/v3/text-to-speech/{speaker_id}/streaming speaks with it (JSONL
  *                         with base64 audio chunks). The text may carry audio tags: [whispering]…
+ *   apimart-seedaudio  ByteDance Seed Audio 1.5 on APIMart (POST /v1/audios/generations, task_type
+ *                      generate): zero-shot, the clip (2–30 s, uploaded to /v1/uploads/audios) goes
+ *                      in audio_urls and the prompt asks for "the voice in @音频1". Billed per second
+ *                      of audio. APIMart also registers voices (/v1/audios/voices) but they expire
+ *                      after 3 days, so the reference travels with every line instead.
  *
  * Generated lines land in the library as voice assets (model_used contains "text-to-speech" or
  * "elevenlabs:", so the Timeline treats them as voices for autoducking), like ElevenLabs lines.
@@ -46,8 +53,10 @@ const BYTEPLUS_BASE = 'https://voice.ap-southeast-1.bytepluses.com'
 /** Seed TTS 3.0 model id on BytePlus; also the assets' model_used (contains "tts": a voice for the Timeline) */
 export const SEED_TTS_MODEL = 'dola-seed-tts-3.0'
 
-export type CloneEngineId = 'fal-qwen3' | 'replicate-qwen3' | 'elevenlabs-ivc' | 'byteplus-seedtts3'
-type CloneProvider = 'fal' | 'replicate' | 'elevenlabs' | 'byteplus'
+export type CloneEngineId = 'fal-qwen3' | 'replicate-qwen3' | 'elevenlabs-ivc' | 'byteplus-seedtts3' | 'apimart-seedaudio'
+type CloneProvider = 'fal' | 'replicate' | 'elevenlabs' | 'byteplus' | 'apimart'
+/** Seed Audio 1.5 model id on APIMart; also the assets' model_used */
+export const APIMART_SEED_AUDIO_MODEL = 'seed-audio-1.5'
 
 interface CloneEngineDef {
   id: CloneEngineId
@@ -85,7 +94,9 @@ interface CloneEngineDef {
  *   BytePlus Seed TTS 3.0 (docs.byteplus.com/en/docs/byteplusvoice, read 2026-11-29): speech $20 per
  *   million characters pay-as-you-go (audio tags count, a Chinese character counts 2); a cloned voice
  *   is $2 once, charged on its first synthesis (activation gives 20,000 characters and 10 voices free).
- * KIE, APIMart and MachGen have no voice-cloning endpoint (their TTS only takes preset voices).
+ *   APIMart Seed Audio 1.5 (project notes of 2026-12-10, Gold tier): $0.15 per minute of generated
+ *   audio, about $0.18 per 1,000 characters at ~14 characters per second; no clone step.
+ * KIE and MachGen have no voice-cloning endpoint (their TTS only takes preset voices).
  * MiniMax voice cloning (fal / Replicate) is left out: $1.5–3 per clone and the voice expires
  * if unused for 7 days.
  */
@@ -158,6 +169,23 @@ export const CLONE_ENGINES: CloneEngineDef[] = [
     keySetting: 'byteplusApiKey',
     note: 'Registra la voz en tu cuenta de BytePlus: cuesta $2 una vez, al generar la primera línea (al activar BytePlus trae 10 voces y 20.000 caracteres gratis). Acepta etiquetas como [whispering] o [laughs] en el texto y habla otros idiomas con la misma voz.',
   },
+  {
+    id: 'apimart-seedaudio',
+    label: 'Seed Audio 1.5',
+    provider: 'apimart',
+    providerLabel: 'APIMart',
+    ttsModel: APIMART_SEED_AUDIO_MODEL,
+    cloneUsd: 0,
+    usdPer1kChars: 0.18,
+    priceLabel: 'clonar gratis · $0.15 / min de audio (~$0.18 / 1.000 car.)',
+    needsTranscript: false,
+    maxSeconds: 30,
+    minSeconds: 2,
+    idealLength: '10–30 s',
+    audioTags: false,
+    keySetting: 'apimartApiKey',
+    note: 'Sin paso de clonación: la referencia viaja con cada línea. Se cobra por la duración del audio generado, no por caracteres.',
+  },
 ]
 
 const DEFAULT_ENGINE: CloneEngineId = 'fal-qwen3'
@@ -171,6 +199,7 @@ function engineOfRow(r: any): CloneEngineDef {
   if (r.provider === 'replicate') return engineDef('replicate-qwen3')
   if (r.provider === 'elevenlabs') return engineDef('elevenlabs-ivc')
   if (r.provider === 'byteplus') return engineDef('byteplus-seedtts3')
+  if (r.provider === 'apimart') return engineDef('apimart-seedaudio')
   return engineDef('fal-qwen3')
 }
 
@@ -238,6 +267,12 @@ function byteplusKey(): string {
   return key
 }
 
+function apimartKey(): string {
+  const key = readSetting('apimartApiKey')
+  if (!key) throw new Error('Falta la API key de APIMart en Providers.')
+  return key
+}
+
 const hasKey = (engine: CloneEngineDef) => !!readSetting(engine.keySetting)
 
 /** Whether any clone engine has its provider key, i.e. the Clone tab can do something */
@@ -276,8 +311,21 @@ function falError(what: string, status: number, detail: string): Error {
   return err
 }
 
+/**
+ * fetch whose network failures say who did not answer and why: Node reports them all as
+ * "fetch failed" and keeps the reason (DNS, reset, timeout) in `cause`.
+ */
+async function netFetch(who: string, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (err: any) {
+    const cause = err?.cause?.code || err?.cause?.message || err?.name || ''
+    throw new Error(`${who} no respondió (${new URL(url).host}): ${err?.message || err}${cause ? ` · ${cause}` : ''}`)
+  }
+}
+
 export async function falRun<T = any>(model: string, input: Record<string, any>, timeoutMs = 300_000): Promise<T> {
-  const res = await fetch(`https://fal.run/${model}`, {
+  const res = await netFetch('fal.ai', `https://fal.run/${model}`, {
     method: 'POST',
     headers: { Authorization: `Key ${falKey()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -295,7 +343,7 @@ export async function uploadToFal(buffer: Buffer, mime: string, fileName: string
   let lastError: unknown
   for (const host of ['https://rest.fal.ai', 'https://rest.alpha.fal.ai']) {
     try {
-      const init = await fetch(`${host}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
+      const init = await netFetch('fal.ai storage', `${host}/storage/upload/initiate?storage_type=fal-cdn-v3`, {
         method: 'POST',
         headers: { Authorization: `Key ${falKey()}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ content_type: mime, file_name: fileName }),
@@ -309,7 +357,7 @@ export async function uploadToFal(buffer: Buffer, mime: string, fileName: string
       }
       const { upload_url: uploadUrl, file_url: fileUrl } = await init.json() as { upload_url?: string; file_url?: string }
       if (!uploadUrl || !fileUrl) throw new Error('fal.ai storage returned no upload URL')
-      const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': mime }, body: new Uint8Array(buffer), signal: AbortSignal.timeout(120_000) })
+      const put = await netFetch('fal.ai storage', uploadUrl, { method: 'PUT', headers: { 'Content-Type': mime }, body: new Uint8Array(buffer), signal: AbortSignal.timeout(120_000) })
       if (!put.ok) throw new Error(`fal.ai storage upload (${put.status})`)
       return fileUrl
     } catch (err: any) {
@@ -323,7 +371,7 @@ export async function uploadToFal(buffer: Buffer, mime: string, fileName: string
 // ─── Replicate ─────────────────────────────────────────────────────────────
 
 async function replicateFetch(url: string, init: RequestInit = {}, timeoutMs = 60_000): Promise<any> {
-  const res = await fetch(url.startsWith('http') ? url : `${REPLICATE_BASE}${url}`, {
+  const res = await netFetch('Replicate', url.startsWith('http') ? url : `${REPLICATE_BASE}${url}`, {
     ...init,
     headers: { Authorization: `Bearer ${replicateKey()}`, ...(init.headers || {}) },
     signal: AbortSignal.timeout(timeoutMs),
@@ -575,6 +623,60 @@ async function speakOnBytePlus(row: any, text: string, language: string, instruc
   return parseSeedStream(await res.text())
 }
 
+// ─── APIMart Seed Audio 1.5 ────────────────────────────────────────────────
+
+const LANGUAGE_NAMES = new Set(['Spanish', 'English', 'Portuguese', 'French', 'German', 'Italian', 'Japanese', 'Korean', 'Chinese', 'Russian'])
+
+/**
+ * Prompt of a line: Seed Audio reads the words to speak between quotes and takes the voice from the
+ * first reference audio (@音频1). Style, when given, leads the sentence.
+ */
+export function seedAudioClonePrompt(text: string, language: string, instructions?: string): string {
+  const style = (instructions || '').trim().replace(/[.\s]+$/, '')
+  const lang = LANGUAGE_NAMES.has(language) ? ` in ${language}` : ''
+  const spoken = text.replace(/"/g, '”')
+  return `${style ? `${style}. ` : ''}Use the voice in @音频1 to say${lang}: "${spoken}"`
+}
+
+/** Seed Audio 1.5 line with the stored reference as its voice → URL of the generated audio */
+async function speakOnApimart(row: any, text: string, language: string, instructions?: string): Promise<string> {
+  const client = new ApimartApiClient(apimartKey())
+  // The upload takes MP3, WAV or M4A only: send the reference as WAV whatever it was recorded in
+  const tmp = path.join(os.tmpdir(), `openfield-apimart-ref-${crypto.randomUUID()}.wav`)
+  let referenceUrl: string
+  try {
+    await fs.writeFile(tmp, await toMonoWav(row.referencePath))
+    referenceUrl = await client.uploadMedia(tmp, 'audio', 'audio/wav')
+  } finally {
+    fs.unlink(tmp).catch(() => {})
+  }
+  const submit = await client.generateAudio({
+    model: APIMART_SEED_AUDIO_MODEL,
+    task_type: 'generate',
+    prompt: seedAudioClonePrompt(text, language, instructions),
+    audio_urls: [referenceUrl],
+    output_format: 'mp3',
+  })
+  const taskId = submit.data?.[0]?.task_id || submit.data?.[0]?.id || submit.task_id || submit.id
+  if (!taskId) throw new Error(`APIMart no devolvió el id de la tarea${submit.error?.message ? `: ${submit.error.message}` : ''}`)
+  const deadline = Date.now() + 600_000
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000))
+    const st = await client.getTaskStatus(taskId)
+    const data: any = st.data || st
+    if (data?.status === 'completed') {
+      const first = data.result?.audios?.[0]
+      const url = typeof first === 'string' ? first : Array.isArray(first?.url) ? first.url[0] : first?.url || first?.items?.[0]?.url
+      if (!url) throw new Error('APIMart terminó la tarea sin audio')
+      return url
+    }
+    if (data?.status === 'failed' || data?.status === 'cancelled') {
+      throw new Error(`APIMart Seed Audio: ${String(data?.error?.message || st.error?.message || data?.status).slice(0, 400)}`)
+    }
+    if (Date.now() > deadline) throw new Error('APIMart Seed Audio tardó más de 10 minutos')
+  }
+}
+
 // ─── Engines available right now ───────────────────────────────────────────
 
 export interface CloneEngineInfo {
@@ -605,6 +707,13 @@ async function availability(engine: CloneEngineDef): Promise<string | undefined>
         new Promise<null>((r) => setTimeout(() => r(null), 8000)),
       ])
       if (balance != null && balance <= 0) return `Sin saldo en fal.ai ($${balance.toFixed(2)}): recarga en fal.ai/dashboard/billing`
+    }
+    if (engine.provider === 'apimart') {
+      const balance: any = await Promise.race([
+        new ApimartApiClient(apimartKey()).getBalance(),
+        new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+      ])
+      if (balance && typeof balance.remain_balance === 'number' && balance.remain_balance <= 0) return 'Sin saldo en APIMart: recarga en apimart.ai'
     }
     if (engine.provider === 'elevenlabs') {
       const res = await fetch(`${ELEVEN_BASE}/v1/user/subscription`, { headers: { 'xi-api-key': elevenKey() }, signal: AbortSignal.timeout(8000) })
@@ -736,7 +845,8 @@ export async function transcribeReference(input: AudioInput & { language?: strin
       })
       res = { text: out.text || '', language: out.inferred_languages?.[0] }
     } catch (err: any) {
-      if (!(err?.falLocked && canReplicate)) throw err
+      // fal locked (no balance), down or unreachable: Whisper on Replicate reads the clip just as well
+      if (!canReplicate) throw err
       res = await transcribeOnReplicate(buffer, mime, code)
     }
   } else if (canReplicate) {
@@ -865,6 +975,18 @@ export async function deleteClonedVoice(id: string): Promise<void> {
   if (row.provider === 'elevenlabs' && row.embeddingUrl && readSetting('elevenlabsApiKey')) await elevenDeleteVoice(row.embeddingUrl)
 }
 
+/**
+ * Every line generated with a cloned voice in the active workspace, newest first. The Clone tab
+ * lists and filters them by voice, model and provider (they carry mode "cloned-voice").
+ */
+export function listClonedGenerations(limit = 500): any[] {
+  const ws = getActiveWorkspaceId()
+  const scoped = ws !== 'all'
+  return getRawDb().prepare(
+    `SELECT * FROM assets WHERE type = 'audio' AND parameters LIKE ? AND (is_archived = 0 OR is_archived IS NULL)${scoped ? ' AND workspace_id = ?' : ''} ORDER BY created_at DESC LIMIT ?`,
+  ).all('%"mode":"cloned-voice"%', ...(scoped ? [ws] : []), limit) as any[]
+}
+
 /** The stored reference clip, for listening in the UI */
 export async function readReference(id: string): Promise<{ base64: string; mime: string }> {
   const row = getRow(id)
@@ -944,6 +1066,8 @@ export async function synthesizeClonedSpeech(input: {
   source?: 'voice-studio' | 'mcp'
   /** Seed TTS 3.0 only: how to say it, e.g. "Warm and natural" (voice_settings.instructions) */
   instructions?: string
+  /** ElevenLabs voices only: the TTS model that speaks the line (default VOICE_DEFAULTS.model) */
+  model?: string
 }): Promise<ClonedSpeechResult> {
   const started = Date.now()
   const text = (input.text || '').trim()
@@ -958,7 +1082,7 @@ export async function synthesizeClonedSpeech(input: {
     throw new Error(`La voz “${row.name}” no está bien clonada. ${err.message} Bórrala y vuelve a crearla.`)
   }
   const estimatedUsd = Math.round((text.length / 1000) * engine.usdPer1kChars * 10000) / 10000
-  const instructions = engine.provider === 'byteplus' ? (input.instructions || '').trim() : ''
+  const instructions = engine.provider === 'byteplus' || engine.provider === 'apimart' ? (input.instructions || '').trim() : ''
   const meta = {
     kind: 'voice',
     mode: 'cloned-voice',
@@ -978,7 +1102,7 @@ export async function synthesizeClonedSpeech(input: {
       text,
       voiceId: row.embeddingUrl,
       languageCode: WHISPER_CODES[language],
-      settings: VOICE_DEFAULTS,
+      settings: input.model?.trim() ? { ...VOICE_DEFAULTS, model: input.model.trim() } : VOICE_DEFAULTS,
       name: input.name,
     })
     // Tag the line as this cloned voice so the Clone panel lists it
@@ -998,14 +1122,32 @@ export async function synthesizeClonedSpeech(input: {
     buffer = await speakOnBytePlus(row, text, language, instructions)
     ext = audioExt(buffer)
   } else {
-    const url = engine.provider === 'replicate' ? await speakOnReplicate(row, text, language) : await speakOnFal(row, text, language)
-    const download = await fetch(url, {
-      // Replicate's file URLs need the key; its CDN and fal's do not mind it missing
-      ...(url.startsWith(REPLICATE_BASE) ? { headers: { Authorization: `Bearer ${replicateKey()}` } } : {}),
-      signal: AbortSignal.timeout(120_000),
-    })
-    if (!download.ok) throw new Error(`Could not download the generated audio (${download.status})`)
-    buffer = Buffer.from(await download.arrayBuffer())
+    const url = engine.provider === 'replicate' ? await speakOnReplicate(row, text, language)
+      : engine.provider === 'apimart' ? await speakOnApimart(row, text, language, instructions)
+      : await speakOnFal(row, text, language)
+    // The line is already paid for when it gets here: a dropped connection must not lose it
+    let got: Buffer | null = null
+    let lastErr: any = null
+    for (let attempt = 0; attempt < 4 && !got; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 2000 * attempt))
+      try {
+        const download = await netFetch(`${engine.providerLabel} (descarga del audio)`, url, {
+          // Replicate's file URLs need the key; its CDN and fal's do not mind it missing
+          ...(url.startsWith(REPLICATE_BASE) ? { headers: { Authorization: `Bearer ${replicateKey()}` } } : {}),
+          signal: AbortSignal.timeout(120_000),
+        })
+        if (!download.ok) {
+          lastErr = new Error(`Could not download the generated audio (${download.status})`)
+          if (download.status < 500 && download.status !== 429) break
+          continue
+        }
+        got = Buffer.from(await download.arrayBuffer())
+      } catch (err) {
+        lastErr = err
+      }
+    }
+    if (!got) throw lastErr || new Error('Could not download the generated audio')
+    buffer = got
     ext = path.extname(new URL(url).pathname) || '.mp3'
   }
 
@@ -1018,7 +1160,10 @@ export async function synthesizeClonedSpeech(input: {
     const secs = Number((elapsedMs / 1000).toFixed(1))
     const fileName = input.name ? (path.extname(input.name) ? input.name : `${input.name}${ext}`) : undefined
     // The Timeline treats a model_used containing "tts" as a voice (autoducking)
-    const modelUsed = engine.provider === 'replicate' ? REPLICATE_TTS_MODEL : engine.provider === 'byteplus' ? SEED_TTS_MODEL : TTS_MODEL
+    const modelUsed = engine.provider === 'replicate' ? REPLICATE_TTS_MODEL
+      : engine.provider === 'byteplus' ? SEED_TTS_MODEL
+      : engine.provider === 'apimart' ? `apimart/${APIMART_SEED_AUDIO_MODEL}`
+      : TTS_MODEL
     const db = getRawDb()
     db.prepare(
       `UPDATE assets SET prompt = ?, model_used = ?, parameters = ?, provider = ?, credits_used = 0${duration ? ', duration = ?' : ''}${fileName ? ', file_name = ?' : ''} WHERE id = ?`,

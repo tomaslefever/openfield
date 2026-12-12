@@ -7,6 +7,8 @@ export type ProviderId =
   | 'fal'
   | 'elevenlabs'
   | 'byteplus'
+  | 'byteplusark'
+  | 'vidu'
   | 'machgen'
   | 'higgsfield'
   | 'klingai'
@@ -412,10 +414,22 @@ export function BytePlusLogo({ size = 16, className = '', ...props }: ProviderLo
   )
 }
 
+/** Vidu (live video): a plain broadcast glyph, not the company's mark */
+export function ViduLogo({ size = 16, className = '', ...props }: ProviderLogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={`shrink-0 ${className}`} {...props}>
+      <rect width="24" height="24" rx="5.5" fill="#0F172A" />
+      <circle cx="12" cy="12" r="2.2" fill="#ffffff" />
+      <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export function ProviderLogo({ provider, size = 16, className = '' }: ProviderLogoComponentProps) {
   const norm = (provider || 'kie').toLowerCase()
 
-  if (norm === 'byteplus') return <BytePlusLogo size={size} className={className} />
+  if (norm === 'byteplus' || norm === 'byteplusark') return <BytePlusLogo size={size} className={className} />
+  if (norm === 'vidu') return <ViduLogo size={size} className={className} />
   if (norm === 'apimart') return <ApimartLogo size={size} className={className} />
   if (norm === 'klingai') return <KlingLogo size={size} className={className} />
   if (norm === 'pruna') return <PrunaLogo size={size} className={className} />

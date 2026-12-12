@@ -489,3 +489,275 @@ HappyWan es Wan 4.0, el modelo que en la Arena de Higgsfield figuraba como «Bla
 - No se hizo ninguna generación en vivo; solo typecheck y una prueba offline de costos.
 - MachGen solo publica el modelo en su página de precios: resoluciones, duraciones, proporciones y modos (T2V/I2V/R2V) se asumieron iguales a los de Alibaba. No se cobra video de entrada en la estimación.
 - MachGen lista además Kling-v4, Gemini-Omni-1.2-Flash, MiniMax-H3-MultiMax y Seedance-2.5-Flash solo en precios, sin documentación de parámetros; no se integraron.
+
+## Nano Banana 3 (Google, 2026-12-08)
+
+Genera y edita en 1K, 2K, 4K y 8K, con fondo transparente y hasta 14 imágenes de referencia.
+
+| Proveedor | ID | 1K / 2K / 4K / 8K | Notas |
+|---|---|---|---|
+| KIE | `nano-banana-3` | $0,02 / $0,03 / $0,045 / $0,09 | Referencias en `image_input`; mismos campos que la 2.1 |
+| fal | `google/nano-banana-3` (+ `/edit`) | ≈ $0,040 / $0,059 / $0,133 / $0,40 | Cobra por tokens ($35,294 por millón de tokens de imagen); el precio es una estimación |
+| Replicate | `google/nano-banana-3` | ≈ $0,034 / $0,050 / $0,113 / $0,34 | No publica precio; se usa la tarifa de lista de Google |
+
+- APIMart y MachGen no lo ofrecen al 2026-12-09.
+- No se exponen todavía fondo transparente, capas SVG, segmentación ni upscale (endpoints propios en fal).
+- Sin generaciones en vivo.
+
+## Vidu S3 en tiempo real: modalidad Livestream (2026-12-09)
+
+Vidu S3 (Shengshu) solo está en la API propia de Vidu, así que se agregó Vidu como proveedor (`viduApiKey`, Providers → Vidu) y una página nueva, **Livestream**, con dos modos:
+
+- **Avatar** (`POST /live/s_avatar/realtime`): un personaje creado desde una imagen que conversa por voz. Se le puede escribir e interrumpir. 1,5 créditos/s ≈ $0,45 por minuto.
+- **Edición en vivo** (`POST /live/v1/streams`): la cámara transformada según un prompt y hasta 2 imágenes (`<Image1>`, `<Image2>`). El prompt se puede cambiar durante la transmisión. 1 crédito/s ≈ $0,30 por minuto.
+
+**Cómo funciona:**
+
+- El proceso principal crea la sesión con la API key (`src/main/services/vidu/live.ts`). La key nunca llega a la ventana.
+- La ventana abre el WebSocket de control con el `client_secret` de la sesión y entra a la sala de video con el SDK web de Alibaba ARTC (`aliyun-rtc-sdk`), el proveedor por defecto de Vidu (`src/renderer/src/lib/vidu-live.ts`).
+- Ambos modos mandan `model: "vidu-s3"`; sin ese campo Vidu usa S2.
+- La sesión se corta si no recibe señal en 15 s, y también al salir de la página.
+
+**Sin verificar:**
+
+- No se probó con una cuenta real: no hay API key de Vidu configurada. Solo typecheck, compilación y una prueba offline del servicio.
+- La documentación da dos formas de cabecera (`Token vda_…` y la key sola). Se usa la documentada para cada modo y se reintenta con la otra ante un 401.
+- No se sabe si el SDK de ARTC funciona dentro de Electron empaquetado, ni si ARTC está habilitado para cuentas fuera de China (Vidu responde 503 si no).
+- El SDK de ARTC incluye telemetría propia de Alibaba.
+- Las sesiones no se guardan en la biblioteca ni se graban todavía. Tampoco hay herramientas MCP ni las versiones offline (archivo de video) de Avatar y Edición.
+
+## Layers: editor por capas sobre Nano Banana 3 (2026-12-09)
+
+Página nueva **Layers** (barra lateral). Un documento es un lienzo con capas apiladas; cada operación
+manda imágenes del tamaño del lienzo al modelo y recibe imágenes del mismo encuadre, así las capas
+quedan registradas entre sí.
+
+| Función | fal | Replicate | KIE |
+|---|---|---|---|
+| Generar capa / editar capa con prompt | sí | sí | sí (solo opaco) |
+| Capa con fondo transparente | sí (`background: transparent`) | sí (`transparent_background`) | no |
+| Editar solo una zona pintada (máscara) | sí (`mask_url`) | no | no |
+| Descomponer en capas | nativo (`/layer-decomposition`, 3–6 capas) | compuesto: 1 edición por elemento + 1 para el fondo | no |
+| Extraer objetos a capas | nativo (`/segment`, hasta 10) | compuesto: 1 edición por objeto | no |
+
+- Código: `src/main/services/layers/engine.ts` (operaciones por proveedor), `projects.ts` (proyectos en
+  `<userData>/layers/<id>/project.json` + un PNG por capa), `src/main/ipc/layers.ts`,
+  `src/renderer/src/pages/LayersPage.tsx`, `src/renderer/src/lib/layers-doc.ts`.
+- Las operaciones no pasan por la cola de tareas ni crean assets: solo lo que se exporta o se guarda
+  en la biblioteca sale del editor.
+- Exportación: **PSD con capas** (`ag-psd`: nombre, opacidad y visibilidad por capa), **PDF con capas**
+  (`pdf-lib`: una imagen por capa dentro de un grupo de contenido opcional), PNG aplanado y guardar en
+  la biblioteca.
+- Costos mostrados en la interfaz: estimados por imagen de salida y por tramo 1K/2K/4K (fal y
+  Replicate facturan por tokens o no publican precio).
+- **Sin probar contra los proveedores reales.** Verificado con `fetch` simulado (cuerpos de las
+  peticiones) y con la página corriendo en un navegador con un proveedor falso.
+- Pendiente para una segunda etapa: capas SVG (`/svg-layering`), mapas de profundidad
+  (`/dense-perception`), reescalado (`/upsample`), texto editable y deshacer global.
+
+## FLUX 3.1 Image (Black Forest Labs, 2026-12-03)
+
+Modelo de generación y edición de imagen de BFL, con dos modos (`quality` y `fast`), hasta 4K
+(16,8 MP) y hasta 10 imágenes de referencia sin costo extra. No existe FLUX 3.1 Max, Pro, Flex,
+Klein ni Kontext: la familia 3.1 es **FLUX 3.1 Image** (3-dic) y **FLUX 3.1 Video** (9-dic).
+Precios y esquemas leídos el 2026-12-10.
+
+| Proveedor | ID | 1K | 2K | 4K | Fuente |
+|---|---|---|---|---|---|
+| fal, quality | `blackforestlabs/flux-3.1/text-to-image`, `/edit-image` | $0.03 | $0.06 | $0.28 | fal.ai/models/blackforestlabs/flux-3.1/text-to-image |
+| fal, fast | `blackforestlabs/flux-3.1/fast/text-to-image`, `/fast/edit-image` | $0.015 | $0.04 | $0.11 | fal.ai/models/blackforestlabs/flux-3.1/fast/text-to-image |
+| Replicate, quality | `black-forest-labs/flux-3.1-image` (`mode: quality`) | $0.03 | $0.06 | $0.28 | replicate.com/black-forest-labs/flux-3.1-image |
+| Replicate, fast | el mismo modelo con `mode: fast` | $0.015 | $0.04 | $0.11 | replicate.com/black-forest-labs/flux-3.1-image |
+
+- Los dos proveedores cobran el precio de lista de BFL (bfl.ai/pricing), por imagen de salida y
+  solo según la resolución. BFL tiene 50% de descuento hasta el 17-dic en su propia API; ni fal ni
+  Replicate lo muestran, así que la app usa el precio de lista.
+- Tramos de BFL y Replicate: 1K ≈ 1 MP, 1.5K ≈ 2 MP, 2K ≈ 4 MP, 2.5K ≈ 8 MP, 3.5K ≈ 12 MP,
+  4K ≈ 16 MP. Los tramos intermedios cuestan $0.042 / $0.13 / $0.203 (quality) y $0.024 / $0.066 /
+  $0.089 (fast); la app solo ofrece 1K, 2K y 4K.
+- **fal**: `resolution` `1k` / `2k` / `4k`, `aspect_ratio` `auto` + 14 proporciones (21:9 a 1:2),
+  `image_urls` (1–10) en los endpoints de edición. Sin `seed`, sin `num_images` y sin máscara.
+  Reutiliza el constructor de FLUX 3 (`buildFlux3ImageInput` en `fal-queue.ts`).
+- **Replicate**: un solo modelo; con imágenes en `images` (hasta 10) la petición es una edición.
+  En la app son dos entradas: «FLUX 3.1» y «FLUX 3.1 Fast»
+  (`replicate/black-forest-labs/flux-3.1-image-fast`, mismo modelo con `mode: fast`).
+  Constructor `buildFlux31ImageInput` en `replicate-queue.ts`.
+- En la app: cuatro entradas en el selector de imagen (FLUX 3.1 y FLUX 3.1 Fast, en fal y en
+  Replicate) y dos filas en el comparador de precios.
+- **No integrado**: KIE, APIMart y MachGen no listan FLUX 3.1 en sus páginas de modelos, precios
+  ni documentación al 2026-12-10 (KIE solo tiene FLUX 3 Klein; APIMart FLUX 3 Image / Klein /
+  Video; MachGen solo FLUX.2 Dev).
+- **No cableado**: máscara (`mask`), cajas de composición (`bounding_boxes`), `grounding` (solo
+  Replicate y BFL), tramos intermedios y tamaños exactos en píxeles.
+- **Sin probar en vivo.** No se hizo ninguna generación de pago; los cuerpos de las peticiones
+  salen de los esquemas publicados.
+
+## FLUX 3.1 Video (Black Forest Labs, 2026-12-09)
+
+Video de 5–20 s a 24 fps con audio sincronizado, hasta 4K. Integrado solo en **fal**; precios y
+esquemas leídos el 2026-12-10 en fal.ai/models/blackforestlabs/flux-3.1/*.
+
+| Endpoint (fal) | 720p | 1080p | 1440p | 4K |
+|---|---|---|---|---|
+| `blackforestlabs/flux-3.1/text-to-video`, `/image-to-video` | $0.12/s | $0.22/s | $0.28/s | $0.41/s |
+| `blackforestlabs/flux-3.1/reference-to-video` | $0.13/s | $0.23/s | $0.30/s | $0.44/s |
+
+- Son los precios de lista del modo `quality` de BFL (bfl.ai/pricing). BFL tiene además un modo
+  `fast` ($0.10 / $0.20 / $0.26 / $0.39 por s) y 50% de descuento hasta el 23-dic en su propia
+  API; fal no expone ninguno de los dos.
+- En la app es una sola entrada, «FLUX 3.1 Video (Fal)», que elige el endpoint según lo adjunto:
+  nada → texto a video; un primer fotograma o una sola imagen → imagen a video; varias imágenes,
+  un video o un audio → referencias (1–8 en total, citadas en el prompt como «image 1», «video 1»,
+  «audio 1»).
+- El costo mostrado es el de texto / imagen a video; con referencias fal cobra entre $0.01 y $0.03
+  más por segundo (fila de abajo). Las referencias no se cobran aparte.
+- Parámetros: `duration` entero 5–20, `resolution` `720p` / `1080p` / `1440p` / `2160p` (la app
+  manda `2160p` para 4K), `aspect_ratio` `auto` + 8 proporciones (21:9 a 9:21). No hay último
+  fotograma ni opción de video sin audio; la app rechaza la petición si se adjunta un último
+  fotograma. Constructor `buildFlux31VideoInput` en `fal-queue.ts`.
+- **Otros proveedores (2026-12-10)**: Replicate no lo tiene (`black-forest-labs/flux-3.1-video`
+  da 404; solo FLUX 3.1 Image y el video FLUX 3). KIE, APIMart, MachGen y Higgsfield no lo listan
+  en sus páginas de modelos ni documentación.
+- **Sin probar en vivo.**
+
+## Kandinsky Video SR 2.0 e Image SR 2.0 en fal (2026-12-10)
+
+Dos upscalers nuevos, solo en fal. Reconstruyen detalle y textura manteniendo la composición.
+
+| Modelo | ID | Opciones | Precio |
+|---|---|---|---|
+| Kandinsky Video SR 2.0 | `kandinsky/video-sr/v2` | ×2 / ×2.25 / ×4 | $0,0003 por megapíxel de salida (ancho × alto × cuadros). Origen 720p: ≈ $0,027 / $0,034 / $0,106 por segundo |
+| Kandinsky Image SR 2.0 | `kandinsky/image-sr/v2` | ×4 / ×2 / ×1 (restaurar) | $0,001 por megapíxel de salida, redondeado hacia arriba. Origen 1K: $0,016 / $0,004 / $0,001 |
+
+- El factor se elige en el selector de resolución (`2x`, `2.25x`, `4x`).
+- Video: un solo video de origen; fal lo remuestrea a 24 fps y lo recorta a 15 s (361 cuadros). Conserva el audio. También aparece en el botón **Upscale** del detalle de un video.
+- Imagen: una imagen de origen; el lado mayor de la salida llega a 8192 px. `creativity` (0 fiel – 8 creativo, 4 por defecto) solo se puede pasar por payload/MCP; no tiene control en la interfaz.
+- El costo mostrado es una estimación: depende del tamaño real del origen (un video 1080p cuesta 2,25 veces lo indicado).
+- Sin generaciones en vivo.
+
+## Layers: funciones de Nano Banana 3 al estilo del editor de Gemini (2026-12-10)
+
+Tomado del editor de Gemini y de lo que la API de fal expone. Sin probar contra un proveedor real.
+
+- **Plantillas** sobre el compositor (Mini yo, Ensamblaje, Flash directo, Ángulo picado, Contrapicado, Estilo urbano, Sticker, Figura, Infografía, Foto de producto) y **«Crear tu propio estilo»** (se guarda en `localStorage`, clave `layers:templates`). En Nueva se aplican a las fotos adjuntas con «+»; en Editar, a la capa elegida («cambiar estilo»). Lo que se escribe se suma como instrucción. `lib/layers-templates.ts`.
+- **Formato de salida** en Nueva: Imagen / GIF / SVG.
+  - **GIF**: la API no devuelve animaciones. Se pide una hoja de sprites (4, 9 o 16 fotogramas en cuadrícula) en una sola imagen, se corta y se codifica en local con `gifenc` (máx. 720 px, 4–12 fps). Se exporta, se guarda en la biblioteca o se pasan los fotogramas a capas. Cuesta una imagen.
+  - **SVG** (solo fal, `/svg-layering`): archivo con texto editable; la vista previa queda como capa.
+- **Extraer marcando en el lienzo** (solo fal): lo pintado se convierte en un recuadro rojo sobre una copia de la capa y se envía como `marked_image_url` a `/segment`.
+- **Borrador**: en Editar, «Pintar zona» → «Borrar lo pintado» (edición con máscara y prompt fijo).
+- **Color**: selector de color en Editar; recolorea con el hex exacto lo que se escriba (o el sujeto principal).
+- **Adaptar a otro formato**: clic en las dimensiones del proyecto; aplana, reencuadra con `aspect_ratio` y abre un proyecto nuevo.
+- **Comparar**: mantener pulsado para ver la capa antes del último cambio.
+- **Web**: `enable_web_search` en generar/editar (solo fal).
+
+No incluido: propuesta automática de elementos (función de la app de Gemini, sin endpoint), `/upsample` a 4K/8K, `thinking_level`, video desde la imagen.
+
+## Seed Audio 1.5 (ByteDance, 2026-12-10)
+
+Modelo de audio de ByteDance / Seed: voz, efectos y ambiente desde un solo prompt (el texto hablado va
+entre comillas), con hasta 6 audios de referencia de 2–30 s para clonar voces. Tiene cuatro modos:
+texto a audio, video a audio, doblaje de video a otro idioma y separación en pistas. Salida de hasta
+6 minutos. Datos leídos de las páginas oficiales el 2026-12-10. **Nada se probó en vivo**: no se hizo
+ninguna llamada a los proveedores.
+
+### Qué proveedor lo tiene
+
+| Proveedor | ¿Lo ofrece? | Cómo se llama | Tipo de API |
+|---|---|---|---|
+| KIE | Sí | 4 modelos `bytedance/seed-audio-1-5-*` en `POST /api/v1/jobs/createTask` | Cola (tarea + consulta) |
+| fal | Sí | 4 endpoints `bytedance/seed-audio-1.5/*` | Cola |
+| APIMart | Sí | `seed-audio-1.5` en `POST /v1/audios/generations`, con `task_type` | Cola (`GET /v1/tasks/{id}`) |
+| BytePlus ModelArk | Sí | `dola-seed-audio-1-5-261128` en `POST /api/v3/contents/generations` | Síncrona (el doblaje tarda unos 10 min) |
+| Replicate | No | La página del modelo da 404 | — |
+| MachGen | No | No aparece en su lista de modelos ni en su documentación | — |
+
+Volcengine (China) lo publica como `doubao-seed-audio-1-5-261128`; no se integró porque la app no
+tiene ese proveedor.
+
+### Precio de lista (USD por minuto de audio generado)
+
+| Modo | KIE | fal | APIMart (Gold) | BytePlus |
+|---|---|---|---|---|
+| Texto a audio (con o sin audios / imagen de referencia) | $0,135 (0,45 cr/s) | $0,15 | $0,15 | $0,15 |
+| Video a audio (video + prompt → pista de audio) | $0,81 (2,7 cr/s) | $0,60 | $0,90 | $0,90 |
+| Doblaje de video a otro idioma | $0,54 (1,8 cr/s) | $0,90 | $0,60 | $0,60 |
+| Separación en pistas | $0,045 en total (9 cr/min sumando las pistas) | $0,05 por pista | $0,05 por pista | $0,05 por pista |
+
+- KIE es el más barato en texto a audio y en doblaje; fal, en video a audio.
+- fal cobra el video a audio sobre el más largo entre el video y el audio.
+- Los nombres de los modos se cruzan entre proveedores: el «video-dubbing» de fal es video + prompt →
+  audio (el «video-to-audio» de KIE), y el «video-translation» de fal es el doblaje a otro idioma (el
+  «video-dubbing» de KIE).
+
+### IDs y parámetros
+
+**KIE** (`src/main/services/kie/seed-audio.ts`, `kie/endpoints/audio.ts`). Cada modelo rechaza con 422
+los campos de los otros, así que el constructor manda solo los suyos.
+
+| Modelo | Campos |
+|---|---|
+| `bytedance/seed-audio-1-5-text-to-audio` | `prompt` (obligatorio), `reference_audio_urls` (≤ 6) o `reference_image_url`, `output_format` mp3 / wav |
+| `bytedance/seed-audio-1-5-video-to-audio` | `video_url` y `prompt` (obligatorios), `reference_audio_urls`, `output_format` |
+| `bytedance/seed-audio-1-5-video-dubbing` | `video_url`, `target_language` (30 idiomas), `output_format`. Sin prompt |
+| `bytedance/seed-audio-1-5-audio-separation` | `audio_url`, `prompt` opcional, `output_format`. Devuelve una URL por pista (`resultUrls`) y su tipo en `resultObject.layers_data` |
+
+KIE no expone velocidad, volumen ni tono. Los enlaces de resultado duran 14 días.
+
+**fal** (`fal/catalog.ts`, `buildSeedAudioInput` en `fal-queue.ts`).
+
+| Endpoint | Campos |
+|---|---|
+| `bytedance/seed-audio-1.5/text-to-audio` | `prompt` (≤ 10 000 caracteres), `audio_urls` (≤ 6, wav/mp3, 2–30 s, ≤ 15 MB) o `image_url`, `output_format` wav / mp3 / pcm / ogg_opus, `sample_rate`, `speed` 0,5–2, `volume` 0,5–2, `pitch` −12..12 |
+| `bytedance/seed-audio-1.5/video-dubbing` | `video_url` y `prompt`, `audio_urls`, mismos controles. Devuelve solo audio |
+| `bytedance/seed-audio-1.5/video-translation` | `video_url`, `target_language`, `subtitle_url`, `glossaries`, `dialogue_enhancement`. Devuelve video doblado, audio y subtítulos |
+| `bytedance/seed-audio-1.5/stem-separation` | `audio_url`, `prompt` opcional. Devuelve `stems[]` con audio, tipo y descripción |
+
+**APIMart** (`apimart/catalog.ts`, constructor `seed-audio` en `apimart-queue.ts`): un solo modelo,
+`seed-audio-1.5`, con `task_type` `generate` / `separate` / `dubbing`; `prompt`, `audio_urls`,
+`image_urls`, `video_urls`, `output_format`, `audio_config` (`sample_rate`, `speech_rate` −50..100,
+`pitch_rate` −12..12), `dubbing_config` (`target_language`, `glossaries`, `dialogue_enhancement`) e
+`include: ["video_url"]` para recibir el video doblado. En el prompt las voces de referencia se
+nombran `@音频1`, `@音频2`…; la app convierte «Audio 1» a esa forma.
+
+**BytePlus ModelArk** (`src/main/services/byteplus-seed-audio.ts`): cuerpo con `content[]`
+(`text`; `audio_url` con rol `reference_audio` o `separate_audio`; `video_url` con rol
+`reference_video` o `dubbing_video`), `output_format`, `audio_config`, `dubbing_config`, `include`.
+Respuesta `content.audios[]`, `content.video_url`, `usage.duration_ms`. Usa una API key de ModelArk,
+distinta de la de BytePlus Voice (Seed TTS 3.0): proveedor nuevo **BytePlus ModelArk** en Providers
+(ajuste `byteplusArkApiKey`). Las URL de salida duran 24 horas; la app descarga el resultado al
+recibirlo.
+
+Idiomas de doblaje (30): lista `SEED_AUDIO_LANGUAGES` en `kie/seed-audio.ts`; `es` y `pt` se
+convierten a `es-ES` y `pt-BR`.
+
+### Dónde aparece en la app
+
+- **Voice Studio**: «Seed Audio 1.5» en los motores KIE, fal, APIMart y BytePlus ModelArk (los dos
+  últimos son motores nuevos de la lista). Solo el modo texto a audio. El chip de voz pasa a ser
+  «referencias» (hasta 6 audios de la biblioteca), los ajustes suman formato MP3 / WAV y junto al
+  contador de caracteres sale el costo estimado. La estimación parte del largo del texto, así que es
+  aproximada: se cobra por la duración real del audio.
+- **Comparador de precios**: pestaña nueva **Audio** con la familia Seed Audio 1.5 (precio por minuto).
+- **MCP**: herramienta nueva `seed_audio_generate` con los cuatro modos y los cuatro proveedores;
+  `estimate_only: true` devuelve tarifa y costo estimado sin generar. Los modos de video, doblaje y
+  separación solo están aquí; no tienen interfaz.
+- Cada pista de una separación y el video doblado entran a la biblioteca como assets aparte.
+
+### Supuestos y límites
+
+- **APIMart**: la documentación se leyó a través de un resumen automático, así que los nombres de
+  campo pueden diferir en algún detalle. `speech_rate` se calcula como `(velocidad − 1) × 100`; la
+  documentación da el rango, no la fórmula.
+- **BytePlus**: la forma del ítem de imagen (`image_url` con rol `reference_image`) y el envío de
+  audio e imagen como data URI en base64 son supuestos; la documentación nombra el rol pero no
+  muestra el ítem. El video solo se acepta como URL pública https. Misma fórmula de `speech_rate`.
+- **fal, separación**: `llms.txt` dice $0,05 por minuto por cada pista devuelta; la página del modelo
+  omite «por pista». El catálogo usa $0,0025/s, que equivale a las 3 pistas habituales.
+- **KIE**: los archivos locales se suben antes con el cargador de KIE; no se verificó su límite de
+  tamaño para videos largos.
+- No integrado: voces propias registradas (`/v1/audios/voices` en APIMart, `/api/v3/files` en
+  BytePlus), subtítulos del doblaje como asset, glosarios en la interfaz.
+- El autoducking del Timeline no reconoce estos audios como voz por su id de modelo (pueden ser
+  efectos o ambiente); hay que marcar el clip como voz a mano.
+- La tabla P3 de fal de más arriba menciona «Seed Audio 1.0» (`bytedance/seed-audio-1.0`): es el
+  modelo anterior y sigue sin integrar.

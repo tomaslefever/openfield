@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useMemo, forwardRef, useImperativeHandle } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Sparkles, Settings2, X, Wand2, RotateCcw, ChevronDown, ChevronUp, Coins, Upload, Video, Image as ImageIcon, Plus, Music, AlertCircle, AlertTriangle, ArrowLeftRight, UserCircle, User, Mountain, Box, Check, Camera, Library, Maximize2, Minimize2, Shapes, Scale } from 'lucide-react'
 import { StreamDuration } from './StreamDuration'
@@ -87,6 +87,28 @@ export interface PromptComposerHandle {
   addAssets?(assets: any[]): Promise<void>
 }
 
+/** A host page (Canvas) that owns the model list, the cost and the leading switcher.
+ *  Aspect ratio, resolution and variants are hidden: the host decides them. */
+export interface PromptComposerHost {
+  modelFilter: (m: ModelPricing) => boolean
+  /** Own remembered model, so the Playground's is never overwritten */
+  modelStorageKey: string
+  onModel?: (modelName: string) => void
+  /** A strip above the composer card (a template gallery) */
+  above?: ReactNode
+  /** Replaces the Image / Video switcher */
+  leading?: ReactNode
+  /** Extra chips at the end of the options row */
+  controls?: ReactNode
+  placeholder?: string
+  /** Dollars shown on the generate button */
+  cost?: number
+  /** The generate button works without a prompt or references */
+  allowEmpty?: boolean
+  /** Keeps the model's own aspect ratio and resolution controls (hidden by default) */
+  showSize?: boolean
+}
+
 interface PromptComposerProps {
   onGenerate: (params: {
     mode?: 'image' | 'video' | 'audio'
@@ -173,6 +195,7 @@ interface PromptComposerProps {
     refs: Array<{ base64?: string; url?: string; localPath?: string; mime: string; name?: string; refType?: string; duration?: number; assetId?: string }>
   }) => void
   className?: string
+  host?: PromptComposerHost
 }
 
 export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerProps>(function PromptComposer({
@@ -202,7 +225,12 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   initialSeedanceMode,
   onMediaStateChange,
   className,
+  host,
 }, ref) {
+  const hosted = !!host
+  const hostAllowEmpty = !!host?.allowEmpty
+  const hostRef = useRef(host)
+  hostRef.current = host
   const instanceId = useRef(Math.random().toString(36).slice(2)).current
   const [internalMode, setInternalMode] = useState<'image' | 'video' | 'audio'>(propMode)
 
@@ -228,7 +256,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
 
   const [modelName, setModelName] = useState(() => {
     if (initialModel) return initialModel
-    const storageKey = `openfield-model-${mode}`
+    const storageKey = host?.modelStorageKey || `openfield-model-${mode}`
     const def = mode === 'video' ? 'Seedance 2 Fast' : mode === 'audio' ? 'ElevenLabs TTS' : 'GPT Image 2'
     try {
       const local = localStorage.getItem(storageKey)
@@ -237,7 +265,8 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     } catch { return def }
   })
   useEffect(() => {
-    try { localStorage.setItem(`openfield-model-${mode}`, modelName) } catch {}
+    try { localStorage.setItem(hostRef.current?.modelStorageKey || `openfield-model-${mode}`, modelName) } catch {}
+    hostRef.current?.onModel?.(modelName)
   }, [modelName, mode])
   // Read by loadFromParams (a stable imperative handle) to prefer the current model on ties
   const modelNameRef = useRef(modelName)
@@ -268,6 +297,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   // Apply the active workspace's remembered environment (model / aspect ratio / resolution)
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeId)
   useEffect(() => {
+    if (hosted) return
     const ws = useWorkspaceStore.getState().workspaces.find((w) => w.id === activeWorkspaceId)
     const cfg = ws?.config || {}
     const models = mode === 'video' ? VIDEO_MODELS : mode === 'audio' ? AUDIO_MODELS : IMAGE_MODELS
@@ -277,7 +307,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     if (!initialModel && savedModel && models.some((m) => m.name === savedModel)) setModelName(savedModel)
     if (!initialAspectRatio && savedAr) setAspectRatio(savedAr)
     if (!initialResolution && savedRes) setResolution(savedRes)
-  }, [activeWorkspaceId, mode, initialModel, initialAspectRatio, initialResolution])
+  }, [activeWorkspaceId, mode, initialModel, initialAspectRatio, initialResolution, hosted])
 
   // A model picked in the price comparator for the other mode: applied after the mode switch,
   // once the workspace environment above has restored that mode's saved model (declared after
@@ -753,6 +783,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const models = (mode === 'video' ? VIDEO_MODELS : mode === 'audio' ? AUDIO_MODELS : IMAGE_MODELS)
     .filter(m => mode === 'audio' && subMode ? m.kind === subMode : true)
     .filter(m => isModelConfigured(m, configuredProviders))
+    .filter(m => !host || host.modelFilter(m))
 
   const modelProviderPills = useMemo(() => {
     const pills: { id: string; label: string; count: number }[] = [
@@ -907,6 +938,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isGrok = !!(currentModel.t2vId?.startsWith('grok-imagine/') || currentModel.i2vId?.startsWith('grok-imagine/')) || currentModel.extendId?.startsWith('grok-imagine/')
   const isMinimaxH3 = !!(currentModel.t2vId?.startsWith('minimax-h3/') || currentModel.i2vId?.startsWith('minimax-h3/'))
   const isFlux3Max = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3-max/')
+  const isFalFlux31Video = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3.1/')
   const isFalSeedance25 = !!currentModel.t2vId?.startsWith('bytedance/seedance-2.5/us/')
   const isFalWan3 = currentModel.provider === 'fal' && !!currentModel.t2vId?.startsWith('alibaba/wan-3.0/')
   // HappyWan (Wan 4.0) on any provider; on fal it has one endpoint per mode
@@ -1066,6 +1098,13 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (imageBase64 || hasImageRef || imageRefEntries.some(e => e.base64)) return currentModel.i2vId || ''
       return currentModel.t2vId || ''
     }
+    if (isFalFlux31Video) {
+      // FLUX 3.1 Video: a first frame or one image alone → image-to-video; several images, a video or an audio → references
+      const imgCount = (imageBase64 ? 1 : 0) + (firstFrameBase64 ? 1 : 0) + refs.filter(r => r.mime.startsWith('image/')).length + imageRefEntries.filter(e => e.base64).length
+      if (hasVideoRef || refs.some(r => r.mime.startsWith('audio/')) || imgCount > 1) return currentModel.refId || ''
+      if (imgCount === 1) return currentModel.i2vId || ''
+      return currentModel.t2vId || ''
+    }
     if (isFlux3Max) {
       // Single FLUX 3 Max model: FF/LF or one image → image-to-video, 2+ images → keyframes, else text-to-video
       if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
@@ -1175,7 +1214,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isPruna = currentModel.provider === 'pruna'
   const isReplicateAvatar = currentModel.t2vId === 'prunaai/p-video-avatar' || currentModel.t2vId === 'prunaai/p-video-2-pro-avatar' || currentModel.t2vId === 'pruna/p-video-2-pro-avatar'
   // Replicate models whose queue builder takes every image (refs/keyframes), a duration or a sound toggle
-  const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
+  const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
   const REPLICATE_TIMED = new Set(['kwaivgi/kling-v3-video', 'kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'google/veo-3.1-lite', 'google/veo-3.1-fast'])
   const REPLICATE_SOUND = new Set(['kwaivgi/kling-v3-video', 'google/veo-3.1-fast'])
   const replicateBaseId = (mode === 'image' ? currentModel.t2iId : currentModel.t2vId) || ''
@@ -1325,7 +1364,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const grokImageCount = (imageBase64 ? 1 : 0) + refs.filter(r => r.mime.startsWith('image/')).length + imageRefEntries.filter(e => e.base64).length
   const grokSingleI2v = isGrok && grokImageCount === 1 && !hasVideoRef
 
-  const hasAspectRatio = !embedded && !isTopaz && !isAiInfluencer && !isMotionTransfer && (
+  const hasAspectRatio = !embedded && (!hosted || !!host?.showSize) && !isTopaz && !isAiInfluencer && !isMotionTransfer && (
     mode === 'image' ||
     (mode === 'video' && (
       isMachgen ||
@@ -2052,7 +2091,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const handleGenerate = useCallback(() => {
     const persistEnv = () => {
       const wsStore = useWorkspaceStore.getState()
-      if (!wsStore.activeId) return
+      if (hosted || !wsStore.activeId) return
       wsStore.updateConfig(wsStore.activeId, {
         [`${mode}:model`]: modelName,
         [`${mode}:aspectRatio`]: aspectRatio,
@@ -2085,7 +2124,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       setExpanded(false)
       return
     }
-    if (!prompt.trim() && !imageBase64 && !firstFrameBase64 && !lastFrameBase64 && refs.length === 0 && !imageRefEntries.some(e => e.base64)) return
+    if (!hostAllowEmpty && !prompt.trim() && !imageBase64 && !firstFrameBase64 && !lastFrameBase64 && refs.length === 0 && !imageRefEntries.some(e => e.base64)) return
     const activeId = getActiveModelId()
     if (!activeId) {
       showError('Por favor selecciona un modelo válido para generar.')
@@ -2282,11 +2321,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       ...(gpt26Variant ? gpt26Payload(gpt26Value, gpt26Variant, finalImageRefs.length > 0) : {}),
     }
     // Each variant is its own task: the Playground runs them in parallel
-    const variants = Math.min(4, Math.max(1, batchSize))
+    const variants = hosted ? 1 : Math.min(4, Math.max(1, batchSize))
     for (let i = 0; i < variants; i++) onGenerate({ ...generateParams, batchSize: 1 })
     setExpanded(false)
     if (!embedded) clearDraft()
-  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, gpt26Opts, gpt26Value, gpt26Variant, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded])
+  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, gpt26Opts, gpt26Value, gpt26Variant, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded, hosted, hostAllowEmpty])
 
   const ffImageSrc = firstFrameUrl
     ? srcUrl(firstFrameUrl)
@@ -2337,9 +2376,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
         </div>
       )}
       <div ref={composerRootRef} className={embedded ? `w-full relative ${className || ''}` : `${floating ? 'absolute inset-x-0 bottom-0' : 'sticky bottom-0'} z-40 px-4 pb-4 pt-2 pointer-events-none`}>
+        {host?.above && <div className="max-w-5xl mx-auto pointer-events-auto mb-2">{host.above}</div>}
         <div className={embedded ? 'w-full' : 'max-w-5xl mx-auto pointer-events-auto flex items-end gap-2.5'}>
           {/* Floating mode switcher (Image / Video) oriented vertically */}
-          {!embedded && mode !== 'audio' && (
+          {host?.leading}
+          {!embedded && !hosted && mode !== 'audio' && (
             <div className="flex flex-col p-1 bg-sidebar/95 border border-surface-800 rounded-2xl shadow-float backdrop-blur-xl backdrop-saturate-150 gap-1 shrink-0 self-end mb-0.5">
               <button
                 type="button"
@@ -2389,13 +2430,13 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               </div>
             )}
             {/* Reset button, left of the maximize toggle */}
-            <button
+            {!hosted && <button
               onClick={resetComposer}
               title="Restablecer composer"
               className="absolute right-[38px] top-3 z-20 text-surface-400 hover:text-surface-100 p-1 rounded-full hover:bg-surface-800/60 transition-all duration-200 active:scale-90"
             >
               <RotateCcw size={14} />
-            </button>
+            </button>}
             {/* Maximize/Minimize toggle button anchored to the top-right corner of PromptComposer */}
             <button
               onClick={() => setExpanded(e => !e)}
@@ -2650,7 +2691,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   onBadgeClick={(name, rect) => setBadgePopover({ elementName: name, rect })}
                   expanded={expanded}
                   tagPatterns={tagTemplates}
-                  placeholder={mode === 'image' ? 'Describe what you want to generate...' : mode === 'audio' ? 'Describe the voice line or music track...' : isReplicate ? 'Type what the avatar should say...' : 'Describe the video you want to create...'}
+                  placeholder={host?.placeholder ? host.placeholder : mode === 'image' ? 'Describe what you want to generate...' : mode === 'audio' ? 'Describe the voice line or music track...' : isReplicate ? 'Type what the avatar should say...' : 'Describe the video you want to create...'}
                 />
                 {/* @ autocomplete dropdown */}
                 {showAtMenu && (() => {
@@ -3155,7 +3196,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               )}
 
               {/* Camera control */}
-              {mode !== 'audio' && !isTopaz && !isAiInfluencer && !isMotionTransfer && (
+              {!hosted && mode !== 'audio' && !isTopaz && !isAiInfluencer && !isMotionTransfer && (
                 <CameraControl
                   enabled={cameraEnabled}
                   onToggleEnabled={setCameraEnabled}
@@ -3357,7 +3398,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               )}
 
               {/* Resolution Selector */}
-              {!embedded && !isTopazVideo && availableResolutions.length > 0 && (
+              {!embedded && (!hosted || !!host?.showSize) && !isTopazVideo && availableResolutions.length > 0 && (
                 <div className="relative" ref={resRef}>
                   <button
                     type="button"
@@ -3393,7 +3434,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               )}
 
               {/* Simultaneous variants (1–4) */}
-              {!embedded && mode !== 'audio' && (
+              {!embedded && !hosted && mode !== 'audio' && (
                 <div className="relative" ref={batchRef}>
                   <button
                     type="button"
@@ -3693,13 +3734,14 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                 </>
               )}
 
+              {host?.controls}
               <div className="flex-1" />
             </div>
               </div>
 
               {/* Right side: Generate button */}
               <div className="self-end shrink-0">
-                <button onClick={handleGenerate} disabled={disabled || (mode === 'audio' ? !prompt.trim() : (showRefsModal ? !prompt.trim() || (!imageRefEntries.some(e => e.base64) && !imageBase64 && refs.length === 0) : (multiShots ? !multiPrompt.some(s => s.prompt.trim()) || multiPrompt.reduce((a, x) => a + x.duration, 0) > 15 : (isFFLF ? (!prompt.trim() && !firstFrameBase64 && !(isMachgen && lastFrameBase64)) : (isAiInfluencer ? false : isMotionTransfer ? (!hasVideoRef || (!hasImageRef && !imageBase64 && !imageRefEntries.some(e => e.base64))) : isHiggsfield ? !prompt.trim() : (isPVideo || isPVideo2Pro) ? !prompt.trim() : (isReplicate ? (!prompt.trim() && !imageBase64 && !refs.some(r => r.mime.startsWith('audio/')) && !refs.some(r => r.mime.startsWith('video/'))) : !prompt.trim() && !imageBase64 && !firstFrameBase64 && refs.length === 0))))))}
+                <button onClick={handleGenerate} disabled={disabled || (hostAllowEmpty ? false : mode === 'audio' ? !prompt.trim() : (showRefsModal ? !prompt.trim() || (!imageRefEntries.some(e => e.base64) && !imageBase64 && refs.length === 0) : (multiShots ? !multiPrompt.some(s => s.prompt.trim()) || multiPrompt.reduce((a, x) => a + x.duration, 0) > 15 : (isFFLF ? (!prompt.trim() && !firstFrameBase64 && !(isMachgen && lastFrameBase64)) : (isAiInfluencer ? false : isMotionTransfer ? (!hasVideoRef || (!hasImageRef && !imageBase64 && !imageRefEntries.some(e => e.base64))) : isHiggsfield ? !prompt.trim() : (isPVideo || isPVideo2Pro) ? !prompt.trim() : (isReplicate ? (!prompt.trim() && !imageBase64 && !refs.some(r => r.mime.startsWith('audio/')) && !refs.some(r => r.mime.startsWith('video/'))) : !prompt.trim() && !imageBase64 && !firstFrameBase64 && refs.length === 0))))))}
                   className={`flex-shrink-0 aspect-square flex flex-col items-center justify-center gap-0.5 ${iconOnlyGenerate ? 'w-10 h-10 p-0' : 'w-16 h-16 p-1'} bg-accent-600 hover:bg-accent-500 disabled:bg-accent-600/50 disabled:cursor-not-allowed text-on-accent rounded-full text-sm font-medium transition-all active:scale-[0.97] cursor-pointer`}
                   title="Generar">
                   {iconOnlyGenerate ? (
@@ -3708,10 +3750,10 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                     <>
                       <span className="flex items-center justify-center gap-1 leading-none">
                         <Sparkles size={13} />
-                        <span className="text-xs font-semibold leading-none">{totalCredits}</span>
+                        {host?.cost == null && <span className="text-xs font-semibold leading-none">{totalCredits}</span>}
                       </span>
                       <span className="text-[10px] opacity-80 leading-none">
-                        ${totalDollars.toFixed(2)}
+                        ${(host?.cost ?? totalDollars).toFixed(host?.cost != null && host.cost < 0.1 ? 3 : 2)}
                       </span>
                     </>
                   )}

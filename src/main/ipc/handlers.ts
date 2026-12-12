@@ -24,6 +24,8 @@ import { registerTranscriptionHandlers } from './transcription'
 import { registerApimartHandlers } from './apimart'
 import { registerKlingHandlers } from './kling'
 import { registerPrunaHandlers } from './pruna'
+import { registerViduHandlers } from './vidu'
+import { registerLayersHandlers } from './layers'
 import { registerUpdaterHandlers } from './updater'
 import { registerWorkspacesHandlers } from './workspaces'
 import { registerPromptsHandlers } from './prompts'
@@ -55,6 +57,8 @@ export function registerIpcHandlers() {
   registerApimartHandlers(ctx)
   registerKlingHandlers(ctx)
   registerPrunaHandlers(ctx)
+  registerViduHandlers(ctx)
+  registerLayersHandlers(ctx)
   registerUpdaterHandlers(ctx)
   registerWorkspacesHandlers(ctx)
   registerPromptsHandlers(ctx)

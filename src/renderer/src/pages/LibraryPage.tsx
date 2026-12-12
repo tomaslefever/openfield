@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef, useMemo, memo } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Search, Trash2, Star, Cloud, CheckSquare, Square, Loader, AlertCircle, X, FolderOpen, Clock, Tag, RefreshCw, Inbox, Upload, Image as ImageIcon, Video, Eraser, Clapperboard, Box, Archive, LayoutGrid } from 'lucide-react'
+import { Search, Trash2, Star, Cloud, CheckSquare, Square, Loader, AlertCircle, X, FolderOpen, Clock, Tag, RefreshCw, Inbox, Upload, Image as ImageIcon, Video, Eraser, Clapperboard, Box, Archive, LayoutGrid, Layers as LayersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { srcUrl, fileUrl, posterUrl } from '../services/file-url'
 import { usePagedAssets } from '../hooks/usePagedAssets'
@@ -51,18 +51,26 @@ const MODEL_NAMES: Record<string, string> = {
   'blackforestlabs/flux-3/text-to-image': 'FLUX 3',
   'blackforestlabs/flux-3/edit-image': 'FLUX 3 Edit',
   'black-forest-labs/flux-3-image': 'FLUX 3',
+  'blackforestlabs/flux-3.1/text-to-image': 'FLUX 3.1',
+  'blackforestlabs/flux-3.1/edit-image': 'FLUX 3.1 Edit',
+  'blackforestlabs/flux-3.1/fast/text-to-image': 'FLUX 3.1 Fast',
+  'blackforestlabs/flux-3.1/fast/edit-image': 'FLUX 3.1 Fast Edit',
+  'black-forest-labs/flux-3.1-image': 'FLUX 3.1',
+  'replicate/black-forest-labs/flux-3.1-image-fast': 'FLUX 3.1 Fast',
   'ideogram/v4.5': 'Ideogram 4.5',
   'ideogram/v4.5/edit': 'Ideogram 4.5 Edit',
   'ideogram-ai/ideogram-4-5': 'Ideogram 4.5',
   'ideogram-ai/ideogram-4-5-precise-edit': 'Ideogram 4.5 Precise Edit',
   'krea/v3/text-to-image': 'Krea 3',
   'krea/v3/edit': 'Krea 3 Edit',
+  'kandinsky/image-sr/v2': 'Kandinsky Image SR 2.0',
   'krea/krea-3': 'Krea 3',
   'flux-3/klein-text-to-image': 'FLUX 3 Klein',
   'flux-3/klein-edit-image': 'FLUX 3 Klein Edit',
   'recraft/remove-background': 'Remove Background',
   'nano-banana-2': 'Nano Banana 2',
   'nano-banana-2-1': 'Nano Banana 2.1',
+  'nano-banana-3': 'Nano Banana 3',
   'seedream/5-pro-text-to-image': 'Seedream 5 Pro',
   'seedream/5-pro-image-to-image': 'Seedream 5 Pro I2I',
   'seedream-5-pro-text-to-image': 'Seedream 5 Pro',
@@ -75,6 +83,9 @@ const MODEL_NAMES: Record<string, string> = {
   'google/nano-banana-2.1': 'Nano Banana 2.1',
   'google/nano-banana-2.1/edit': 'Nano Banana 2.1 Edit',
   'replicate/google/nano-banana-2.1': 'Nano Banana 2.1',
+  'google/nano-banana-3': 'Nano Banana 3',
+  'google/nano-banana-3/edit': 'Nano Banana 3 Edit',
+  'replicate/google/nano-banana-3': 'Nano Banana 3',
   'fal-ai/nano-banana-pro': 'Nano Banana Pro',
   'fal-ai/nano-banana-pro/edit': 'Nano Banana Pro Edit',
   'fal-ai/recraft/v4/text-to-image': 'Recraft V4',
@@ -192,6 +203,7 @@ const MODEL_NAMES: Record<string, string> = {
   'fal-ai/sync-lipsync/v3': 'Sync-3 Lipsync',
   'fal-ai/sync-lipsync/v3/image-to-video': 'Sync-3 Lipsync',
   'fal-ai/bytedance-upscaler/upscale/video': 'ByteDance Upscaler',
+  'kandinsky/video-sr/v2': 'Kandinsky Video SR 2.0',
   'google/gemini-omni-flash-1-2': 'Gemini Omni 1.2 Flash',
   'pixverse-v6-max/text-to-video': 'PixVerse V6 Max',
   'pixverse-v6-max/image-to-video': 'PixVerse V6 Max',
@@ -222,6 +234,9 @@ const MODEL_NAMES: Record<string, string> = {
   'blackforestlabs/flux-3-max/text-to-video': 'FLUX 3 Max',
   'blackforestlabs/flux-3-max/image-to-video': 'FLUX 3 Max',
   'blackforestlabs/flux-3-max/keyframes-to-video': 'FLUX 3 Max',
+  'blackforestlabs/flux-3.1/text-to-video': 'FLUX 3.1 Video',
+  'blackforestlabs/flux-3.1/image-to-video': 'FLUX 3.1 Video',
+  'blackforestlabs/flux-3.1/reference-to-video': 'FLUX 3.1 Video',
   'machgen/MiniMax-H3/t2v': 'MiniMax H3',
   'machgen/MiniMax-H3/i2v': 'MiniMax H3',
   'machgen/MiniMax-H3/fflf': 'MiniMax H3',
@@ -1472,6 +1487,7 @@ export function LibraryPage() {
           actions={selectedAsset.type === 'image' ? [
             { icon: ImageIcon, label: 'Referencia', onClick: () => handleAddReference(selectedAsset) },
             { icon: Eraser, label: 'Quitar fondo', onClick: () => handleRemoveBackground(selectedAsset) },
+            { icon: LayersIcon, label: 'Separar en capas', onClick: () => { useAppStore.getState().openInLayers({ id: selectedAsset.id, name: selectedAsset.fileName || selectedAsset.file_name || 'Imagen' }); setSelectedAsset(null) } },
             { icon: Clapperboard, label: 'Animar', onClick: () => handleAnimate(selectedAsset) },
             { icon: Box, label: 'Crear elemento', onClick: () => handleCreateElement(selectedAsset) },
           ] : selectedAsset.type === 'video' ? [

@@ -25,6 +25,8 @@ export function VoiceGenPage() {
     const unsubRepFailed = api.on('replicate:task:failed', () => reset())
     const unsubMachComplete = api.on('machgen:task:completed', () => reset())
     const unsubMachFailed = api.on('machgen:task:failed', () => reset())
+    const unsubApiComplete = api.on('apimart:task:completed', () => reset())
+    const unsubApiFailed = api.on('apimart:task:failed', () => reset())
     const unsubProgress = api.on('local:audio:progress', (p: any) => {
       if (p?.status === 'completed') {
         setAudioStatus(null)
@@ -46,6 +48,8 @@ export function VoiceGenPage() {
       unsubRepFailed?.()
       unsubMachComplete?.()
       unsubMachFailed?.()
+      unsubApiComplete?.()
+      unsubApiFailed?.()
       unsubProgress?.()
       unsubError?.()
     }
@@ -61,6 +65,8 @@ export function VoiceGenPage() {
       const isFal = provider === 'fal' || model.startsWith('fal-ai/')
       const isReplicate = provider === 'replicate' || model.startsWith('google/') || model.startsWith('inworld/') || model.startsWith('lucataco/') || model.startsWith('cjwbw/')
       const isMachgen = provider === 'machgen' || model.startsWith('machgen/')
+      const isApimart = provider === 'apimart' || model.startsWith('apimart/')
+      const isBytePlusArk = provider === 'byteplusark'
 
       if (params.local && params.voiceId) {
         setAudioStatus({ status: 'starting', message: 'Iniciando...', pct: 0 })
@@ -86,6 +92,13 @@ export function VoiceGenPage() {
           style: params.style,
           useSpeakerBoost: params.useSpeakerBoost,
         })
+      } else if (isBytePlusArk) {
+        // Synchronous API: progress and errors arrive as local:audio events
+        setAudioStatus({ status: 'starting', message: 'Enviando a BytePlus ModelArk...', pct: 0 })
+        await api?.seedAudio.byteplus(params)
+      } else if (isApimart) {
+        setAudioStatus({ status: 'starting', message: 'Enviando a APIMart...', pct: 0 })
+        await api?.apimart.generate({ ...params, type: 'audio' })
       } else if (isFal) {
         setAudioStatus({ status: 'starting', message: 'Enviando a fal.ai...', pct: 0 })
         await api?.fal.generate({ ...params, type: 'audio' })

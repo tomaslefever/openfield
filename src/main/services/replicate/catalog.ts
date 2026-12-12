@@ -138,6 +138,7 @@ export const REPLICATE_MODELS: ReplicateModelCatalogEntry[] = [
   { id: 'ideogram-ai/ideogram-v2', name: 'Ideogram v2', category: 'Ideogram', type: 'image', costPerImage: 0.080, resolutions: ['1K'] },
   { id: 'ideogram-ai/ideogram-v2-turbo', name: 'Ideogram v2 Turbo', category: 'Ideogram', type: 'image', costPerImage: 0.040, resolutions: ['1K'] },
   { id: 'replicate/google/nano-banana-2.1', apiModel: 'google/nano-banana-2.1', name: 'Nano Banana 2.1', category: 'Google', type: 'image', costPerImage: 0.034, resolutions: ['1K', '2K', '4K'] },
+  { id: 'replicate/google/nano-banana-3', apiModel: 'google/nano-banana-3', name: 'Nano Banana 3', category: 'Google', type: 'image', costPerImage: 0.034, resolutions: ['1K', '2K', '4K', '8K'] },
   { id: 'google/imagen-3', name: 'Imagen 3', category: 'Google', type: 'image', costPerImage: 0.030, resolutions: ['1K'] },
   { id: 'recraft-ai/recraft-v3', name: 'Recraft V3', category: 'Recraft', type: 'image', costPerImage: 0.040, resolutions: ['1K'] },
   // GPT Image 2.6 (2026-11-04). Billed per image by quality: low $0.05, medium $0.09, high $0.128,
@@ -146,6 +147,11 @@ export const REPLICATE_MODELS: ReplicateModelCatalogEntry[] = [
   { id: 'openai/gpt-image-2.6-sunburst', name: 'GPT Image 2.6 Sunburst', category: 'OpenAI', type: 'image', costPerImage: 0.128, resolutions: ['1K', '2K', '4K'] },
   // FLUX 3 (text-to-image and edit with up to 10 images): $0.024 1k, $0.035 1.5k, $0.05 2k, $0.3035 4k
   { id: 'black-forest-labs/flux-3-image', name: 'FLUX 3', category: 'Flux', type: 'image', costPerImage: 0.024, resolutions: ['1K', '2K', '4K'] },
+  // FLUX 3.1 Image (2026-12-03), one model with a `mode` input. Billed per output image by mode and
+  // megapixel tier: quality $0.03 1MP (1K) / $0.06 4MP (2K) / $0.28 16MP (4K); fast $0.015 / $0.04 / $0.11.
+  // Up to 10 reference images at no extra cost. The fast entry is the same model with mode "fast"
+  { id: 'black-forest-labs/flux-3.1-image', name: 'FLUX 3.1', category: 'Flux', type: 'image', costPerImage: 0.03, resolutions: ['1K', '2K', '4K'] },
+  { id: 'replicate/black-forest-labs/flux-3.1-image-fast', apiModel: 'black-forest-labs/flux-3.1-image', name: 'FLUX 3.1 Fast', category: 'Flux', type: 'image', costPerImage: 0.015, resolutions: ['1K', '2K', '4K'] },
   // Ideogram 4.5 (generate, or edit up to 5 source images): medium $0.06 (low $0.03, high $0.10 /
   // $0.22 with source images). Precise Edit: one source + up to 4 references, medium $0.06
   { id: 'ideogram-ai/ideogram-4-5', name: 'Ideogram 4.5', category: 'Ideogram', type: 'image', costPerImage: 0.06, resolutions: ['1K'] },

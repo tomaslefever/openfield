@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type Page = 'image' | 'video' | 'voice' | 'music' | 'library' | 'elements' | 'workflows' | 'editor' | 'cinema' | 'providers' | 'settings' | 'logs' | 'apps' | 'promptLibrary' | 'storyboard' | 'montage'
+export type Page = 'image' | 'video' | 'voice' | 'music' | 'library' | 'elements' | 'workflows' | 'editor' | 'cinema' | 'providers' | 'settings' | 'logs' | 'apps' | 'promptLibrary' | 'storyboard' | 'montage' | 'livestream' | 'canvas'
 
 export interface ComposerPayload {
   prompt: string
@@ -40,12 +40,16 @@ interface AppState {
   composerPayload: ComposerPayload | null
   assetSearch: AssetSearch
   gridRenderScale: GridRenderScale
+  /** An image asset waiting to be opened in Canvas */
+  layersAsset: { id: string; name: string } | null
 
   setPage: (page: Page) => void
   toggleSidebar: () => void
   setComposerPayload: (payload: ComposerPayload | null) => void
   setAssetSearch: (search: Partial<AssetSearch>) => void
   setGridRenderScale: (scale: GridRenderScale) => void
+  /** Opens Canvas on an image asset, ready to be split into layers */
+  openInLayers: (asset: { id: string; name: string } | null) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -54,10 +58,12 @@ export const useAppStore = create<AppState>((set) => ({
   composerPayload: null,
   assetSearch: { query: '', featured: false, types: { image: true, video: true, audio: true } },
   gridRenderScale: '0.25',
+  layersAsset: null,
 
   setPage: (page) => set({ currentPage: page }),
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   setComposerPayload: (payload) => set({ composerPayload: payload }),
   setAssetSearch: (search) => set((state) => ({ assetSearch: { ...state.assetSearch, ...search } })),
   setGridRenderScale: (scale) => set({ gridRenderScale: scale }),
+  openInLayers: (asset) => set(asset ? { layersAsset: asset, currentPage: 'canvas' } : { layersAsset: null }),
 }))

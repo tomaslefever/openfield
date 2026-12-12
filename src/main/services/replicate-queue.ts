@@ -193,6 +193,7 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
       case 'openai/gpt-image-2.6-flare':
       case 'openai/gpt-image-2.6-sunburst': return this.buildGptImage26Input(payload, media)
       case 'black-forest-labs/flux-3-image': return this.buildFlux3ImageInput(payload, media)
+      case 'black-forest-labs/flux-3.1-image': return this.buildFlux31ImageInput(payload, media, id.endsWith('-fast'))
       case 'ideogram-ai/ideogram-4-5': return this.buildIdeogram45Input(payload, media)
       case 'ideogram-ai/ideogram-4-5-precise-edit': return this.buildIdeogram45PreciseEditInput(payload, media)
       case 'krea/krea-3': return this.buildKrea3Input(payload, media)
@@ -333,6 +334,24 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
     const input: Record<string, any> = {
       prompt: payload.prompt || '',
       resolution: ['768sq', '1k', '1.5k', '2k', '4k'].includes(res) ? res : '1k',
+      aspect_ratio: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21'].includes(ar) ? ar : 'auto',
+      output_format: 'png',
+    }
+    if (m.images.length) input.images = m.images.slice(0, 10)
+    return input
+  }
+
+  /**
+   * FLUX 3.1 Image: one model for text-to-image and edit (up to 10 images). `mode` picks quality or
+   * fast, and with the 1k / 2k / 4k tier sets the price.
+   */
+  private buildFlux31ImageInput(payload: any, m: Media, fast: boolean): Record<string, any> {
+    const res = String(payload.resolution || '1K').toLowerCase()
+    const ar = String(payload.aspectRatio || 'auto')
+    const input: Record<string, any> = {
+      prompt: payload.prompt || '',
+      mode: fast ? 'fast' : 'quality',
+      resolution: ['1k', '2k', '4k'].includes(res) ? res : '1k',
       aspect_ratio: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21'].includes(ar) ? ar : 'auto',
       output_format: 'png',
     }
