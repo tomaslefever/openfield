@@ -126,6 +126,16 @@ export interface GenerateAudioParams {
   similarityBoost?: number | string
   style?: number | string
   instrumental?: boolean
+  /** Seed Audio 1.5: reference audios / the audio to separate, the source video, a mood image */
+  audioRefs?: { base64?: string; url?: string; mime?: string }[]
+  videoRefs?: { base64?: string; url?: string; mime?: string }[]
+  imageRefs?: { base64?: string; url?: string; mime?: string }[]
+  imageBase64?: string
+  imageMime?: string
+  /** Seed Audio 1.5: mp3 (default) or wav */
+  outputFormat?: string
+  /** Seed Audio 1.5 Video Dubbing: language of the dubbed track */
+  targetLanguage?: string
 }
 
 export interface GeminiOmniVideoClip {

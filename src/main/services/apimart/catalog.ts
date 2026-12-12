@@ -284,6 +284,25 @@ export const APIMART_IMAGE_MODELS: ApimartModelDef[] = [
     builder: 'nano-banana-2.1',
   },
   {
+    // docs.apimart.ai/en/api-reference/images/gemini-nano-banana-3/generation (2026-12-09): official
+    // Google route, token billed; same fields as 2.1 (model, prompt, size, resolution, n, image_urls,
+    // up to 14 refs). Output tokens 1K 1120 / 2K 1680 / 4K 3780; prices are estimates.
+    id: 'gemini-nano-banana-3',
+    name: 'Nano Banana 3 (APIMart)',
+    category: 'Google',
+    type: 'image',
+    supportedTasks: ['T2I', 'I2I'],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'],
+    pricing: [
+      { resolution: '1K', cost: 0.04 },
+      { resolution: '2K', cost: 0.06 },
+      { resolution: '4K', cost: 0.13 },
+    ],
+    unit: 'img',
+    builder: 'nano-banana-2.1',
+  },
+  {
     id: 'gemini-nano-banana-2.1-ext',
     name: 'Nano Banana 2.1 ext (APIMart)',
     category: 'Google',
@@ -1007,6 +1026,28 @@ export const APIMART_AUDIO_MODELS: ApimartModelDef[] = [
     apiModel: 'flowmusic',
     apiVersion: 'lyria-3.5',
     builder: 'flowmusic',
+  },
+  {
+    // Seed Audio 1.5 (ByteDance): POST /v1/audios/generations, one model with task_type generate /
+    // separate / dubbing (payload.seedAudioTask). apimart.ai/model/seed-audio-1-5 (2026-12-10),
+    // Gold tier per minute of output: text or audio/image references $0.15, with a reference video
+    // $0.90, dubbing $0.60, separation $0.05 summed over every track. Up to 6 minutes per request.
+    id: 'seed-audio-1.5',
+    name: 'Seed Audio 1.5',
+    category: 'ByteDance',
+    type: 'audio',
+    supportedTasks: ['T2M'],
+    durationMax: 360,
+    supportsAudioRef: true,
+    supportsVideoRef: true,
+    pricing: [
+      { resolution: 'default', cost: 0.0025 },
+      { resolution: 'reference-video', cost: 0.015 },
+      { resolution: 'dubbing', cost: 0.01 },
+      { resolution: 'separate', cost: 0.000833 },
+    ],
+    unit: 's',
+    builder: 'seed-audio',
   },
 ]
 

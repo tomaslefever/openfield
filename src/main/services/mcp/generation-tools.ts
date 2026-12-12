@@ -6,13 +6,15 @@ import * as crypto from 'crypto'
 import { getRawDb } from '../../db'
 import { getAssetManager } from '../asset-manager'
 import { resolveAssetFile, runFfmpeg } from '../asset-file'
-import { getActiveWorkspaceId } from '../workspace-service'
+import { getActiveWorkspaceId, getWorkspace, listWorkspaces, ensureWorkspaceDirs, workspaceAssetsDir } from '../workspace-service'
 import { getProviderQueue } from '../task-recovery'
 import { normalizeProvider, routeModelToProvider, type QueueProvider } from '../provider-router'
 import { notifyAssetsChanged, notifyAssetUpdated } from '../../ipc/assets'
 import { requireLibraryCheck } from './library-gate'
 import { IMAGE_MODELS } from '../kie/models'
 import { pVideo2Kind, routePVideo2Model } from '../pruna/inputs'
+import { KIE_SEED_AUDIO_T2A, KIE_SEED_AUDIO_V2A, KIE_SEED_AUDIO_DUBBING, KIE_SEED_AUDIO_SEPARATION, SEED_AUDIO_LANGUAGES, normalizeSeedAudioLanguage } from '../kie/seed-audio'
+import { BYTEPLUS_SEED_AUDIO_MODEL, generateBytePlusSeedAudio } from '../byteplus-seed-audio'
 // Each queue registers itself as a recoverable provider when its module loads
 import '../task-queue'
 import '../fal-queue'
@@ -308,7 +310,7 @@ function modelForReferences(model: string, type: string, payload: any): string {
 }
 
 /** Replicate models whose queue builder takes every image (mirrors REPLICATE_ALL_IMAGES in PromptComposer) */
-const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
+const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
 
 /** Provider-specific payload shape the renderer produces before sending. */
 function adaptPayloadForProvider(provider: QueueProvider, type: string, payload: any): void {
@@ -485,6 +487,46 @@ function taskSnapshot(taskId: string) {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+// ─── Seed Audio 1.5 ────────────────────────────────────────────────────────────
+// Model id and list price (USD per second of output; per track on stem separation outside KIE)
+// per provider and mode. Keep in sync with the provider catalogs and docs/MODELOS_NUEVOS_2026-11.md.
+
+type SeedAudioMode = 'text_to_audio' | 'video_to_audio' | 'video_translation' | 'stem_separation'
+type SeedAudioProvider = 'kie' | 'fal' | 'apimart' | 'byteplus'
+type SeedAudioRoute = { model: string; usdPerSecond: number; task?: 'generate' | 'dubbing' | 'separate' }
+
+const SEED_AUDIO_PROVIDER_LABEL: Record<SeedAudioProvider, string> = {
+  kie: 'Kie.ai', fal: 'fal.ai', apimart: 'APIMart', byteplus: 'BytePlus ModelArk',
+}
+
+const SEED_AUDIO_ROUTES: Record<SeedAudioProvider, Record<SeedAudioMode, SeedAudioRoute>> = {
+  kie: {
+    text_to_audio: { model: KIE_SEED_AUDIO_T2A, usdPerSecond: 0.00225 },
+    video_to_audio: { model: KIE_SEED_AUDIO_V2A, usdPerSecond: 0.0135 },
+    video_translation: { model: KIE_SEED_AUDIO_DUBBING, usdPerSecond: 0.009 },
+    stem_separation: { model: KIE_SEED_AUDIO_SEPARATION, usdPerSecond: 0.00075 },
+  },
+  // fal names the modes differently: its video-dubbing is prompt + video → audio
+  fal: {
+    text_to_audio: { model: 'bytedance/seed-audio-1.5/text-to-audio', usdPerSecond: 0.15 / 60 },
+    video_to_audio: { model: 'bytedance/seed-audio-1.5/video-dubbing', usdPerSecond: 0.6 / 60 },
+    video_translation: { model: 'bytedance/seed-audio-1.5/video-translation', usdPerSecond: 0.9 / 60 },
+    stem_separation: { model: 'bytedance/seed-audio-1.5/stem-separation', usdPerSecond: 0.05 / 60 },
+  },
+  apimart: {
+    text_to_audio: { model: 'apimart/seed-audio-1.5', usdPerSecond: 0.15 / 60, task: 'generate' },
+    video_to_audio: { model: 'apimart/seed-audio-1.5', usdPerSecond: 0.9 / 60, task: 'generate' },
+    video_translation: { model: 'apimart/seed-audio-1.5', usdPerSecond: 0.6 / 60, task: 'dubbing' },
+    stem_separation: { model: 'apimart/seed-audio-1.5', usdPerSecond: 0.05 / 60, task: 'separate' },
+  },
+  byteplus: {
+    text_to_audio: { model: BYTEPLUS_SEED_AUDIO_MODEL, usdPerSecond: 0.15 / 60, task: 'generate' },
+    video_to_audio: { model: BYTEPLUS_SEED_AUDIO_MODEL, usdPerSecond: 0.9 / 60, task: 'generate' },
+    video_translation: { model: BYTEPLUS_SEED_AUDIO_MODEL, usdPerSecond: 0.6 / 60, task: 'dubbing' },
+    stem_separation: { model: BYTEPLUS_SEED_AUDIO_MODEL, usdPerSecond: 0.05 / 60, task: 'separate' },
+  },
+}
+
 // ─── Tools ─────────────────────────────────────────────────────────────────────
 
 const ASSET_ID_DESC = 'Asset id (from list_assets / get_task), or "latest" for the most recent generation'
@@ -587,7 +629,7 @@ export function getGenerationTools(): McpTool[] {
           start_frame_asset_id: { type: 'string', description: 'Video: image asset pinned as the first frame (image-to-video). Allowed; for character videos prefer passing the frame in reference_asset_ids.' },
           end_frame_asset_id: { type: 'string', description: 'Video: image asset used as last frame' },
           count: { type: 'number', minimum: 1, description: 'Variants to queue, 1–4. Default 1' },
-          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24}). ' + GPT26_EXTRA_PARAMS_DESC },
+          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24}). Nano Banana 3 on APIMart (gemini-nano-banana-3) takes thinking_level (minimal|medium|high, default medium) and media_resolution (low|medium|high|ultra_high). ' + GPT26_EXTRA_PARAMS_DESC },
           mask_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: inpaint mask image (PNG; transparent = area to edit) for the first reference in reference_asset_ids. Not with markup_asset_id, nor with GIF/SVG output.' },
           markup_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: transparent PNG with drawn instructions, overlaid on the first reference in reference_asset_ids. Not with mask_asset_id.' },
           user_model_confirmation: MODEL_CONFIRMATION_PROP,
@@ -814,6 +856,164 @@ export function getGenerationTools(): McpTool[] {
         const count = args.permanent === true ? am.deleteAssets(ids) : am.archiveAssets(ids, true)
         safeNotify(notifyAssetsChanged)
         return args.permanent === true ? { deleted: count, assetIds: ids } : { archived: count, assetIds: ids, restore: 'update_assets with archived: false' }
+      },
+    },
+    {
+      name: 'move_assets',
+      title: 'Move assets to another workspace',
+      description: 'Move assets (generations, imports, references) from their workspace to another one, keeping the same asset ids, prompts, tags and generation data; their files move to the target workspace folder. Assets already there are skipped. Pass the target as a workspace id or its exact name (see list_workspaces).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          asset_ids: { type: 'array', items: { type: 'string' }, minItems: 1 },
+          target_workspace: { type: 'string', description: 'Workspace id or exact name' },
+        },
+        required: ['asset_ids', 'target_workspace'],
+        additionalProperties: false,
+      },
+      annotations: EDIT,
+      handler: async (args) => {
+        const ref = str(args.target_workspace).trim()
+        const byName = listWorkspaces().filter(w => w.name.trim().toLowerCase() === ref.toLowerCase())
+        if (!getWorkspace(ref) && byName.length > 1) {
+          throw new ToolInputError(`${byName.length} workspaces are named '${ref}': pass the workspace id instead`)
+        }
+        const target = getWorkspace(ref) || byName[0]
+        if (!target) throw new ToolInputError(`Workspace '${ref}' not found. Use list_workspaces to find workspace ids.`)
+
+        const am = getAssetManager()
+        const assets = (args.asset_ids as string[]).map(id => requireAsset(id))
+        const pending = assets.filter(a => assetState(a).status === 'pending')
+        if (pending.length) {
+          throw new ToolInputError(`Still generating, wait for them before moving: ${pending.map(a => a.id).join(', ')}`)
+        }
+        const alreadyThere = assets.filter(a => (a.workspaceId || getActiveWorkspaceId()) === target.id).map(a => a.id)
+        const ids = assets.map(a => a.id).filter(id => !alreadyThere.includes(id))
+        await ensureWorkspaceDirs(target.id)
+        const { moved } = ids.length ? await am.moveAssetsToWorkspace(ids, target.id) : { moved: 0 }
+        safeNotify(notifyAssetsChanged)
+        // A file that could not be relocated keeps its old path: the asset still works, but say so
+        const filesLeftBehind = ids.filter(id => {
+          const file = resolveAssetFile(id)
+          return file && !path.resolve(file.path).startsWith(path.resolve(workspaceAssetsDir(target.id)))
+        })
+        return {
+          moved,
+          target: { id: target.id, name: target.name },
+          assetIds: ids,
+          ...(alreadyThere.length ? { alreadyInTarget: alreadyThere } : {}),
+          ...(filesLeftBehind.length ? { filesLeftInOldFolder: filesLeftBehind } : {}),
+        }
+      },
+    },
+    {
+      name: 'seed_audio_generate',
+      title: 'Seed Audio 1.5 (ByteDance)',
+      description: 'ByteDance Seed Audio 1.5 on Kie.ai, fal.ai, APIMart or BytePlus ModelArk, into the library as audio assets. Modes: text_to_audio (speech, sound effects and ambience from a prompt; put spoken words in quotes; up to 6 reference audios of 2–30 s clone voices, named "Audio 1", "Audio 2"… in the prompt, or one reference image sets the scene), video_to_audio (a video + prompt → a matching audio track), video_translation (a video spoken in Chinese or English → dubbed into target_language; fal, APIMart and BytePlus also return the dubbed video) and stem_separation (one audio → one asset per track: voice, music, effects). Billed per second of output; estimate_only: true returns the rate and, when the length is known, the estimated cost without generating. kie, fal and apimart queue a task (wait_for_tasks); byteplus answers in the same call (dubbing takes around 10 minutes) and only takes videos as public URLs. Never tested live in this build: check the first result.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['text_to_audio', 'video_to_audio', 'video_translation', 'stem_separation'], description: 'Default text_to_audio' },
+          provider: { type: 'string', enum: ['kie', 'fal', 'apimart', 'byteplus'], description: 'Default kie' },
+          prompt: { type: 'string', description: 'Up to 10,000 characters. Required for text_to_audio and video_to_audio; optional for stem_separation (which tracks to split)' },
+          reference_audio_asset_ids: { type: 'array', items: { type: 'string' }, description: 'Up to 6 audio assets (2–30 s each) used as voice / sound references' },
+          reference_image_asset_id: { type: 'string', description: 'text_to_audio only, instead of reference audios' },
+          video_asset_id: { type: 'string', description: 'Video for video_to_audio / video_translation' },
+          video_url: { type: 'string', description: 'Public https URL of the video, instead of video_asset_id (the only form BytePlus takes)' },
+          audio_asset_id: { type: 'string', description: 'Audio to split, for stem_separation (2–360 s)' },
+          target_language: { type: 'string', description: `For video_translation: ${SEED_AUDIO_LANGUAGES.join(', ')}` },
+          output_format: { type: 'string', enum: ['mp3', 'wav'], description: 'Default mp3' },
+          speed: { type: 'number', minimum: 0.5, description: '0.5..2 (fal, APIMart, BytePlus; ignored by KIE)' },
+          pitch: { type: 'number', description: '-12..12 semitones (fal, APIMart, BytePlus; ignored by KIE)' },
+          estimate_only: { type: 'boolean', description: 'Only return the price and estimated cost; nothing is generated or charged' },
+        },
+        additionalProperties: false,
+      },
+      annotations: GENERATE,
+      handler: async (args) => {
+        const mode = str(args.mode, 'text_to_audio') as SeedAudioMode
+        const providerKey = str(args.provider, 'kie') as SeedAudioProvider
+        const route = SEED_AUDIO_ROUTES[providerKey]?.[mode]
+        if (!route) throw new ToolInputError(`Seed Audio 1.5: unknown mode '${mode}' or provider '${providerKey}'`)
+        const prompt = str(args.prompt, '').trim()
+        if ((mode === 'text_to_audio' || mode === 'video_to_audio') && !prompt) throw new ToolInputError(`${mode} needs a prompt`)
+
+        const payload: any = { model: route.model, prompt, outputFormat: str(args.output_format, 'mp3') }
+        // Spoken output counts as a voice for the Timeline's autoducking; separated stems do not
+        if (mode !== 'stem_separation') payload.kind = 'voice'
+        if (route.task) payload.seedAudioTask = route.task
+        if (args.speed !== undefined) payload.speed = num(args.speed)
+        if (args.pitch !== undefined) payload.pitch = num(args.pitch)
+        let seconds: number | null = null
+
+        if (mode === 'stem_separation') {
+          const audio = requireAsset(str(args.audio_asset_id))
+          const { list, entry } = referenceEntry(audio)
+          if (list !== 'audioRefs') throw new ToolInputError('audio_asset_id must be an audio asset')
+          payload.audioRefs = [entry]
+          seconds = Number(audio.duration) || null
+        } else {
+          const refIds: string[] = Array.isArray(args.reference_audio_asset_ids) ? args.reference_audio_asset_ids : []
+          if (refIds.length > 6) throw new ToolInputError('Seed Audio 1.5 takes at most 6 reference audios')
+          if (refIds.length && mode === 'video_translation') throw new ToolInputError('video_translation takes no reference audios')
+          for (const id of refIds) {
+            const { list, entry } = referenceEntry(requireAsset(id))
+            if (list !== 'audioRefs') throw new ToolInputError(`Reference '${id}' is not an audio asset`)
+            payload.audioRefs = [...(payload.audioRefs || []), entry]
+          }
+          if (args.reference_image_asset_id) {
+            if (mode !== 'text_to_audio' || refIds.length) throw new ToolInputError('reference_image_asset_id only works with text_to_audio and without reference audios')
+            const { list, entry } = referenceEntry(requireAsset(str(args.reference_image_asset_id)))
+            if (list !== 'imageRefs') throw new ToolInputError('reference_image_asset_id must be an image asset')
+            payload.imageRefs = [entry]
+          }
+        }
+        if (mode === 'video_to_audio' || mode === 'video_translation') {
+          const url = optStr(args.video_url)
+          if (url) {
+            if (!/^https:\/\//i.test(url)) throw new ToolInputError('video_url must be a public https URL')
+            payload.videoRefs = [{ url, mime: 'video/mp4' }]
+          } else {
+            if (providerKey === 'byteplus') throw new ToolInputError('BytePlus only takes the video as a public https URL: pass video_url')
+            const video = requireAsset(str(args.video_asset_id))
+            const { list, entry } = referenceEntry(video)
+            if (list !== 'videoRefs') throw new ToolInputError('video_asset_id must be a video asset')
+            payload.videoRefs = [entry]
+            seconds = Number(video.duration) || null
+          }
+        }
+        if (mode === 'video_translation') {
+          const language = normalizeSeedAudioLanguage(args.target_language)
+          if (!language) throw new ToolInputError(`video_translation needs target_language: ${SEED_AUDIO_LANGUAGES.join(', ')}`)
+          payload.targetLanguage = language
+        }
+
+        const estimate = {
+          usdPerMinute: Math.round(route.usdPerSecond * 60 * 10000) / 10000,
+          billing: mode === 'stem_separation' && providerKey !== 'kie' ? 'per minute of each track returned' : 'per minute of output',
+          ...(seconds ? { inputSeconds: Math.round(seconds * 10) / 10, estimatedUsd: Math.round(seconds * route.usdPerSecond * 10000) / 10000 } : {}),
+        }
+        if (args.estimate_only === true) {
+          return { provider: SEED_AUDIO_PROVIDER_LABEL[providerKey], model: route.model, mode, ...estimate, note: 'Nothing was generated. Call again without estimate_only to run it.' }
+        }
+
+        if (providerKey === 'byteplus') {
+          const result = await generateBytePlusSeedAudio(payload)
+          safeNotify(notifyAssetsChanged)
+          return { provider: SEED_AUDIO_PROVIDER_LABEL.byteplus, model: route.model, mode, ...result }
+        }
+        const provider: QueueProvider = providerKey === 'kie' ? 'openfield' : providerKey
+        adaptPayloadForProvider(provider, 'audio', payload)
+        const tasks = await enqueueVariants(provider, 'audio', payload, 1)
+        return {
+          provider: PROVIDER_LABEL[provider],
+          model: route.model,
+          mode,
+          ...estimate,
+          references: extractReferences(payload),
+          tasks,
+          next: 'Call wait_for_tasks with these task ids.',
+        }
       },
     },
     {

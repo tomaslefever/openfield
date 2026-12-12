@@ -103,14 +103,53 @@ function useResolvedReferences(params: any, assetId: string): ResolvedRef[] {
 }
 
 /** Thumbnail strip of the references used; clicking one previews it on the media stage */
-export function AssetReferences({ params, assetId, activeKey, onSelect }: {
+export function AssetReferences({ params, assetId, activeKey, onSelect, variant = 'grid' }: {
   params: any
   assetId: string
   activeKey?: string | null
   onSelect: (ref: ResolvedRef) => void
+  /** 'strip': one horizontally scrolling row of thumbnails, without heading (lightbox prompt card) */
+  variant?: 'grid' | 'strip'
 }) {
   const refs = useResolvedReferences(params, assetId)
   if (refs.length === 0) return null
+  if (variant === 'strip') {
+    return (
+      <ul className="flex gap-2 overflow-x-auto pb-1" aria-label={`Referencias (${refs.length})`}>
+        {refs.map(ref => {
+          const active = activeKey === ref.key
+          return (
+            <li key={ref.key} className="shrink-0">
+              <button
+                type="button"
+                disabled={!ref.src}
+                onClick={() => ref.src && onSelect(ref)}
+                title={ref.src ? `Ver ${ref.label.toLowerCase()}` : `${ref.label} — ya no está disponible`}
+                aria-label={ref.src ? `Ver referencia: ${ref.label}` : `${ref.label} no disponible`}
+                aria-pressed={active}
+                className={`relative size-16 rounded-lg overflow-hidden bg-canvas border transition-colors flex items-center justify-center ${active ? 'border-ink ring-1 ring-ink' : 'border-hairline hover:border-ink-subtle'} disabled:cursor-not-allowed disabled:opacity-60`}
+              >
+                {!ref.src ? (
+                  <ImageOff size={16} className="text-ink-subtle" />
+                ) : ref.kind === 'image' ? (
+                  <img src={thumbUrl(ref.src)} alt={ref.label} className="w-full h-full object-cover" draggable={false} loading="lazy" />
+                ) : ref.kind === 'video' ? (
+                  <>
+                    <video src={srcUrl(ref.src)} muted preload="metadata" className="w-full h-full object-cover" />
+                    <span className="absolute inset-0 flex items-center justify-center">
+                      <span className="size-6 rounded-full bg-black/55 flex items-center justify-center text-white"><Play size={11} fill="currentColor" /></span>
+                    </span>
+                  </>
+                ) : (
+                  <AudioLines size={18} className="text-ink-muted" />
+                )}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
   return (
     <section className="pt-4 border-t border-hairline-soft">
       <p className="eyebrow mb-1.5">Referencias <span className="tabular-nums text-ink-subtle">· {refs.length}</span></p>

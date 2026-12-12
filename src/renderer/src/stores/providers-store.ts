@@ -7,6 +7,8 @@ export type ProviderId =
   | 'fal'
   | 'elevenlabs'
   | 'byteplus'
+  | 'byteplusark'
+  | 'vidu'
   | 'machgen'
   | 'higgsfield'
   | 'apimart'
@@ -127,6 +129,25 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     keyName: 'byteplusApiKey',
     keyPlaceholder: 'API Key de BytePlus (consola → Settings → API Keys)',
     helperUrl: 'https://console.byteplus.com',
+    category: 'media',
+  },
+  // ModelArk keys are not the BytePlus Voice key above: each product issues its own
+  {
+    id: 'byteplusark',
+    label: 'BytePlus ModelArk',
+    description: 'Seed Audio 1.5 (ByteDance): voz, efectos y ambiente desde un prompt, en Voice Studio',
+    keyName: 'byteplusArkApiKey',
+    keyPlaceholder: 'API Key de ModelArk (consola → ModelArk → API Key Management)',
+    helperUrl: 'https://console.byteplus.com/ark',
+    category: 'media',
+  },
+  {
+    id: 'vidu',
+    label: 'Vidu',
+    description: 'Vidu S3 en tiempo real: avatar conversacional y edición de la cámara en vivo, en Livestream',
+    keyName: 'viduApiKey',
+    keyPlaceholder: 'vda_... (platform.vidu.com → API Keys)',
+    helperUrl: 'https://platform.vidu.com/api-keys',
     category: 'media',
   },
   // Modelos de Lenguaje (LLM)

@@ -9,6 +9,7 @@ import type {
   ApimartBalanceResponse,
   ApimartUploadResponse,
   ApimartMusicRequest,
+  ApimartAudioRequest,
   ApimartMusicTaskResponse,
 } from './types'
 
@@ -78,6 +79,14 @@ export class ApimartApiClient {
   /** Flow Music (Lyria 3.5 etc.): async task, poll with getMusicTaskStatus. */
   async generateMusic(params: ApimartMusicRequest): Promise<ApimartSubmitResponse> {
     return this.request<ApimartSubmitResponse>('/v1/music/generations', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  }
+
+  /** Seed Audio 1.5: async task, polled like images and videos (getTaskStatus). */
+  async generateAudio(params: ApimartAudioRequest): Promise<ApimartSubmitResponse> {
+    return this.request<ApimartSubmitResponse>('/v1/audios/generations', {
       method: 'POST',
       body: JSON.stringify(params),
     })

@@ -25,6 +25,8 @@ import { AppsPage } from './pages/AppsPage'
 import { PromptLibraryPage } from './pages/PromptLibraryPage'
 import { StoryboardPage } from './pages/StoryboardPage'
 import { WorkspaceHubPage } from './pages/WorkspaceHubPage'
+import { LivestreamPage } from './pages/LivestreamPage'
+import { CanvasPage } from './pages/CanvasPage'
 import { TitleBar } from './components/TitleBar'
 import { PanicButton } from './components/PanicButton'
 import { Toaster } from 'sonner'
@@ -40,6 +42,8 @@ const pages: Record<Page, React.FC> = {
   video: VideoGenPage,
   voice: VoiceGenPage,
   music: MusicGenPage,
+  livestream: LivestreamPage,
+  canvas: CanvasPage,
   library: LibraryPage,
   elements: ElementsPage,
   workflows: WorkflowsPage,

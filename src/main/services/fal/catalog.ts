@@ -99,6 +99,36 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     resolutions: ['720p', '1080p'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
   },
+  // FLUX 3.1 Video (2026-12-09): 5–20 s with audio. Text / image-to-video $0.12/s 720p, $0.22 1080p,
+  // $0.28 1440p, $0.41 4K; reference-to-video (1–8 images, videos or audios) $0.13 / $0.23 / $0.30 /
+  // $0.44. 720p shown here
+  {
+    id: 'blackforestlabs/flux-3.1/text-to-video',
+    name: 'FLUX 3.1 Video',
+    category: 'Flux',
+    type: 'video',
+    costPerSecond: 0.12,
+    resolutions: ['720p', '1080p', '1440p', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'],
+  },
+  {
+    id: 'blackforestlabs/flux-3.1/image-to-video',
+    name: 'FLUX 3.1 Video I2V',
+    category: 'Flux',
+    type: 'video',
+    costPerSecond: 0.12,
+    resolutions: ['720p', '1080p', '1440p', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'],
+  },
+  {
+    id: 'blackforestlabs/flux-3.1/reference-to-video',
+    name: 'FLUX 3.1 Video Reference',
+    category: 'Flux',
+    type: 'video',
+    costPerSecond: 0.13,
+    resolutions: ['720p', '1080p', '1440p', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'],
+  },
   // Kling 4.0 Flash (fal.ai/models/kling/v4/flash/*, Nov 2026): 720p only, 3–20 s.
   // $0.094/s; with reference videos (and video-to-video) $0.063/s billed on output + max(input, output) seconds
   {
@@ -176,6 +206,18 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     type: 'video',
     costPerSecond: 0.0072,
     resolutions: ['1080p', '2k', '4k'],
+    aspectRatios: [],
+  },
+  // Kandinsky Video SR 2.0 (2026-12-10): upscales one clip ×2 / ×2.25 / ×4, resampled to 24 fps and
+  // trimmed to 15 s (361 frames); audio is kept. $0.0003 per megapixel of output (width × height ×
+  // frames): a 720p source at ×2 (2560×1440) is about $0.0265 per second (shown here)
+  {
+    id: 'kandinsky/video-sr/v2',
+    name: 'Kandinsky Video SR 2.0',
+    category: 'Kandinsky',
+    type: 'video',
+    costPerSecond: 0.0265,
+    resolutions: ['2x', '2.25x', '4x'],
     aspectRatios: [],
   },
   // Kling 4.0: $0.157/s 720p, $0.235/s 1080p (native audio included)
@@ -259,6 +301,21 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     editImageField: 'image_urls',
   },
   {
+    // fal.ai/models/google/nano-banana-3 — billed per token ($35.294 per 1M image output tokens):
+    // ~$0.040 (1K) / $0.059 (2K) / $0.133 (4K) / $0.40 (8K)
+    id: 'google/nano-banana-3',
+    name: 'Nano Banana 3',
+    category: 'Google',
+    type: 'image',
+    costPerImage: 0.04,
+    resolutions: ['1K', '2K', '4K', '8K'],
+    aspectRatios: ['auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8'],
+    editId: 'google/nano-banana-3/edit',
+    aspectField: 'aspect_ratio',
+    supportsResolution: true,
+    editImageField: 'image_urls',
+  },
+  {
     id: 'fal-ai/nano-banana-pro',
     name: 'Nano Banana Pro',
     category: 'Google',
@@ -334,6 +391,19 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     editId: 'krea/v3/edit',
     editImageField: 'image_urls',
   },
+  // Kandinsky Image SR 2.0 (2026-12-10): upscales one image ×1 (restore) / ×2 / ×4, longest side up
+  // to 8192 px. $0.001 per output megapixel, rounded up: a 1K source at ×4 (16 MP) is $0.016
+  {
+    id: 'kandinsky/image-sr/v2',
+    name: 'Kandinsky Image SR 2.0',
+    category: 'Kandinsky',
+    type: 'image',
+    costPerImage: 0.016,
+    resolutions: ['4x', '2x', '1x'],
+    aspectRatios: [],
+    editId: 'kandinsky/image-sr/v2',
+    editImageField: 'image_url',
+  },
   // Black Forest Labs
   // FLUX 3: $0.048 for a 1 MP (1K) image; fal says the price grows with resolution (1K here).
   // Edit takes 1–10 reference images
@@ -346,6 +416,34 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'],
     editId: 'blackforestlabs/flux-3/edit-image',
+    aspectField: 'aspect_ratio',
+    supportsResolution: true,
+    editImageField: 'image_urls',
+  },
+  // FLUX 3.1 Image (2026-12-03): quality $0.03 1K / $0.06 2K / $0.28 4K; fast $0.015 / $0.04 / $0.11.
+  // The price depends only on the resolution; edit takes 1–10 reference images at no extra cost
+  {
+    id: 'blackforestlabs/flux-3.1/text-to-image',
+    name: 'FLUX 3.1',
+    category: 'Flux',
+    type: 'image',
+    costPerImage: 0.03,
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'],
+    editId: 'blackforestlabs/flux-3.1/edit-image',
+    aspectField: 'aspect_ratio',
+    supportsResolution: true,
+    editImageField: 'image_urls',
+  },
+  {
+    id: 'blackforestlabs/flux-3.1/fast/text-to-image',
+    name: 'FLUX 3.1 Fast',
+    category: 'Flux',
+    type: 'image',
+    costPerImage: 0.015,
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'],
+    editId: 'blackforestlabs/flux-3.1/fast/edit-image',
     aspectField: 'aspect_ratio',
     supportsResolution: true,
     editImageField: 'image_urls',
@@ -442,6 +540,16 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
   { id: 'google/lyria-3.5', name: 'Lyria 3.5', category: 'Google', type: 'audio', resolutions: [], aspectRatios: [] },
   { id: 'fal-ai/stable-audio-open', name: 'Stable Audio Open', category: 'Stability', type: 'audio', resolutions: [], aspectRatios: [] },
   { id: 'fal-ai/elevenlabs/music', name: 'ElevenLabs Music (Fal)', category: 'ElevenLabs', type: 'audio', costPerSecond: 0.004, resolutions: [], aspectRatios: [] },
+
+  // Seed Audio 1.5 (ByteDance, fal.ai/models/bytedance/seed-audio-1.5/*, Dec 2026). Billed per minute:
+  // text-to-audio $0.15 (speech + music + SFX from a prompt, up to 6 reference audios or 1 image);
+  // video-dubbing $0.60 on the longer of video and audio (prompt + video → audio track);
+  // video-translation $0.90 (video in zh/en → dubbed video + audio in one of 30 languages);
+  // stem-separation $0.05 per minute of audio for each stem returned (usually 3: speaker, sfx, bgm).
+  { id: 'bytedance/seed-audio-1.5/text-to-audio', name: 'Seed Audio 1.5', category: 'ByteDance', type: 'audio', costPerSecond: 0.0025, resolutions: [], aspectRatios: [] },
+  { id: 'bytedance/seed-audio-1.5/video-dubbing', name: 'Seed Audio 1.5 Video Dubbing', category: 'ByteDance', type: 'audio', costPerSecond: 0.01, resolutions: [], aspectRatios: [] },
+  { id: 'bytedance/seed-audio-1.5/video-translation', name: 'Seed Audio 1.5 Video Translation', category: 'ByteDance', type: 'audio', costPerSecond: 0.015, resolutions: [], aspectRatios: [] },
+  { id: 'bytedance/seed-audio-1.5/stem-separation', name: 'Seed Audio 1.5 Stem Separation', category: 'ByteDance', type: 'audio', costPerSecond: 0.0025, resolutions: [], aspectRatios: [] },
 ]
 
 /**

@@ -165,6 +165,11 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.02 }, { resolution: '2K', cost: 0.03 }, { resolution: '4K', cost: 0.045 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] },
+  { name: 'Nano Banana 3', category: 'Google', unit: 'img', t2iId: 'nano-banana-3',
+    // kie.ai/nano-banana-3 (2026-12-09): 4 / 6 / 9 / 18 credits; up to 14 reference images
+    prices: [{ resolution: '1K', cost: 0.02 }, { resolution: '2K', cost: 0.03 }, { resolution: '4K', cost: 0.045 }, { resolution: '8K', cost: 0.09 }],
+    resolutions: ['1K', '2K', '4K', '8K'],
+    aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] },
   { name: 'Nano Banana 2 Lite', category: 'Google', unit: 'img', t2iId: 'nano-banana-2-lite',
     prices: [{ resolution: '1K', cost: 0.02 }] },
   { name: 'Seedream 5 Pro', category: 'Seedream', unit: 'img', t2iId: 'seedream/5-pro-text-to-image', i2iId: 'seedream/5-pro-image-to-image', editId: 'seedream/5-pro-image-to-image',
@@ -183,6 +188,11 @@ export const IMAGE_MODELS: ModelPricing[] = [
     t2iId: 'google/nano-banana-2.1', editId: 'google/nano-banana-2.1/edit',
     // fal bills per token; representative cost at medium thinking (Oct 2026)
     prices: [{ resolution: '1K', cost: 0.040 }, { resolution: '2K', cost: 0.059 }, { resolution: '4K', cost: 0.134 }],
+    falAspectRatios: ['auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8'] },
+  { name: 'Nano Banana 3 (Fal)', category: 'Google', unit: 'img', provider: 'fal',
+    t2iId: 'google/nano-banana-3', editId: 'google/nano-banana-3/edit',
+    // fal bills per token ($35.294 per 1M image output tokens); representative cost (Dec 2026)
+    prices: [{ resolution: '1K', cost: 0.040 }, { resolution: '2K', cost: 0.059 }, { resolution: '4K', cost: 0.133 }, { resolution: '8K', cost: 0.40 }],
     falAspectRatios: ['auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8'] },
   { name: 'Nano Banana Pro', category: 'Google', unit: 'img', provider: 'fal',
     t2iId: 'fal-ai/nano-banana-pro', editId: 'fal-ai/nano-banana-pro/edit',
@@ -261,6 +271,16 @@ export const IMAGE_MODELS: ModelPricing[] = [
     t2iId: 'blackforestlabs/flux-3/text-to-image', editId: 'blackforestlabs/flux-3/edit-image',
     prices: [{ resolution: '1K', cost: 0.048 }, { resolution: '2K', cost: 0.10 }, { resolution: '4K', cost: 0.61 }],
     falAspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'] },
+  // FLUX 3.1 (Fal): quality $0.03 / $0.06 / $0.28 and fast $0.015 / $0.04 / $0.11 per 1K / 2K / 4K image.
+  // Edit: 1–10 images at no extra cost
+  { name: 'FLUX 3.1 (Fal)', category: 'Flux', unit: 'img', provider: 'fal',
+    t2iId: 'blackforestlabs/flux-3.1/text-to-image', editId: 'blackforestlabs/flux-3.1/edit-image',
+    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.28 }],
+    falAspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'] },
+  { name: 'FLUX 3.1 Fast (Fal)', category: 'Flux', unit: 'img', provider: 'fal',
+    t2iId: 'blackforestlabs/flux-3.1/fast/text-to-image', editId: 'blackforestlabs/flux-3.1/fast/edit-image',
+    prices: [{ resolution: '1K', cost: 0.015 }, { resolution: '2K', cost: 0.04 }, { resolution: '4K', cost: 0.11 }],
+    falAspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2'] },
   // Ideogram 4.5 (Fal): medium quality $0.06 at any size. Edit: source + up to 4 references
   { name: 'Ideogram 4.5 (Fal)', category: 'Ideogram', unit: 'img', provider: 'fal',
     t2iId: 'ideogram/v4.5', editId: 'ideogram/v4.5/edit',
@@ -271,6 +291,13 @@ export const IMAGE_MODELS: ModelPricing[] = [
     t2iId: 'krea/v3/text-to-image', editId: 'krea/v3/edit',
     prices: [{ resolution: '1K', cost: 0.025 }, { resolution: '2K', cost: 0.10 }],
     falAspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'] },
+  // Kandinsky Image SR 2.0 (Fal): upscales the attached image ×4 / ×2 / ×1 (restore), longest side
+  // ≤ 8192 px. $0.001 per output megapixel, rounded up; estimated here for a 1K (1 MP) source
+  { name: 'Kandinsky Image SR 2.0 (Fal)', category: 'Kandinsky', unit: 'img', provider: 'fal',
+    t2iId: 'kandinsky/image-sr/v2', editId: 'kandinsky/image-sr/v2',
+    prices: [{ resolution: '4x', cost: 0.016 }, { resolution: '2x', cost: 0.004 }, { resolution: '1x', cost: 0.001 }],
+    resolutions: ['4x', '2x', '1x'],
+    falAspectRatios: ['auto'] },
 
   // Missing Replicate image models
   { name: 'FLUX.1 Dev (Replicate)', category: 'Flux', unit: 'img', provider: 'replicate',
@@ -304,6 +331,12 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.034 }, { resolution: '2K', cost: 0.050 }, { resolution: '4K', cost: 0.090 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'] },
+  { name: 'Nano Banana 3 (Replicate)', category: 'Google', unit: 'img', provider: 'replicate',
+    t2iId: 'replicate/google/nano-banana-3',
+    // Replicate does not publish the price; Google's list rate as an estimate
+    prices: [{ resolution: '1K', cost: 0.034 }, { resolution: '2K', cost: 0.050 }, { resolution: '4K', cost: 0.113 }, { resolution: '8K', cost: 0.34 }],
+    resolutions: ['1K', '2K', '4K', '8K'],
+    aspectRatios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'] },
   { name: 'Imagen 3 (Replicate)', category: 'Google', unit: 'img', provider: 'replicate',
     t2iId: 'google/imagen-3',
     prices: [{ resolution: '1K', cost: 0.030 }, { resolution: '2K', cost: 0.050 }],
@@ -330,6 +363,17 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.024 }, { resolution: '2K', cost: 0.05 }, { resolution: '4K', cost: 0.3035 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '1:2', '9:21'] },
+  // FLUX 3.1 (Replicate): one model, `mode` quality / fast. Same prices as fal; up to 10 images
+  { name: 'FLUX 3.1 (Replicate)', category: 'Flux', unit: 'img', provider: 'replicate',
+    t2iId: 'black-forest-labs/flux-3.1-image',
+    prices: [{ resolution: '1K', cost: 0.03 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.28 }],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21'] },
+  { name: 'FLUX 3.1 Fast (Replicate)', category: 'Flux', unit: 'img', provider: 'replicate',
+    t2iId: 'replicate/black-forest-labs/flux-3.1-image-fast',
+    prices: [{ resolution: '1K', cost: 0.015 }, { resolution: '2K', cost: 0.04 }, { resolution: '4K', cost: 0.11 }],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21'] },
   { name: 'Ideogram 4.5 (Replicate)', category: 'Ideogram', unit: 'img', provider: 'replicate',
     t2iId: 'ideogram-ai/ideogram-4-5',
     prices: [{ resolution: '1K', cost: 0.06 }],
@@ -1327,6 +1371,13 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1080p', cost: 0.0072 }, { resolution: '2K', cost: 0.0144 }, { resolution: '4K', cost: 0.0288 }],
     resolutions: ['1080p', '2K', '4K'], durationFromInputVideo: true,
     supportsVideoRef: true, maxVideoRefs: 1 },
+  // Kandinsky Video SR 2.0: ×2 / ×2.25 / ×4, resampled to 24 fps, trimmed to 15 s, audio kept.
+  // $0.0003 per output megapixel-frame; estimated here for a 720p source (a 1080p source costs 2.25× more)
+  { name: 'Kandinsky Video SR 2.0 (Fal)', category: 'Kandinsky', unit: 's', provider: 'fal',
+    t2vId: 'kandinsky/video-sr/v2', i2vId: 'kandinsky/video-sr/v2',
+    prices: [{ resolution: '2x', cost: 0.0265 }, { resolution: '2.25x', cost: 0.0336 }, { resolution: '4x', cost: 0.1062 }],
+    durationMax: 15, resolutions: ['2x', '2.25x', '4x'], durationFromInputVideo: true,
+    supportsVideoRef: true, maxVideoRefs: 1 },
   { name: 'Kling 3.0 Video (Fal)', category: 'Kling', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/kling-video/v3/text-to-video', i2vId: 'fal-ai/kling-video/v3/image-to-video',
     prices: [{ resolution: 'std', cost: 0.08 }],
@@ -1424,7 +1475,17 @@ export const VIDEO_MODELS: ModelPricing[] = [
       : [{ resolution: '720p', cost: 0.17 }, { resolution: '1080p', cost: 0.29 }],
     durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['720p', '1080p'],
     falAspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1'] },
-
+  // FLUX 3.1 Video (Fal): a first frame or a single image → image-to-video; several images, a video
+  // or an audio → reference-to-video (1–8 references, cited as "image 1" / "video 1" / "audio 1").
+  // Prices are text / image-to-video; reference-to-video bills $0.13 / $0.23 / $0.30 / $0.44 per s
+  { name: 'FLUX 3.1 Video (Fal)', category: 'Flux', unit: 's', provider: 'fal',
+    t2vId: 'blackforestlabs/flux-3.1/text-to-video',
+    i2vId: 'blackforestlabs/flux-3.1/image-to-video',
+    refId: 'blackforestlabs/flux-3.1/reference-to-video',
+    supportsVideoRef: true, supportsAudioRef: true,
+    prices: [{ resolution: '720p', cost: 0.12 }, { resolution: '1080p', cost: 0.22 }, { resolution: '1440p', cost: 0.28 }, { resolution: '4K', cost: 0.41 }],
+    durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['720p', '1080p', '1440p', '4K'],
+    falAspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1', '9:21'] },
 
   // Higgsfield video models
   { name: 'Wan 3.0 (Higgsfield)', category: 'Wan', unit: 's', provider: 'higgsfield',
@@ -1833,6 +1894,17 @@ export const AUDIO_MODELS: ModelPricing[] = [
     prices: [{ resolution: 'clip', cost: 0.005 }] },
   { name: 'Eleven-SFX-v2 (MachGen)', category: 'ElevenLabs', unit: 'img', t2aId: 'machgen/Eleven-SFX-v2', kind: 'voice', provider: 'machgen',
     prices: [{ resolution: 'clip', cost: 0.005 }] },
+  // Seed Audio 1.5 (ByteDance): speech, effects and ambience from one prompt, up to 6 reference
+  // audios. Billed per second of output; list prices read 2026-12-10 (docs/MODELOS_NUEVOS_2026-11.md).
+  // The video, dubbing and separation modes are reached through the seed_audio_generate MCP tool.
+  { name: 'Seed Audio 1.5', category: 'ByteDance', unit: 's', t2aId: 'bytedance/seed-audio-1-5-text-to-audio', kind: 'voice', provider: 'kie', supportsAudioRef: true,
+    prices: [{ resolution: 'std', cost: 0.00225 }] },
+  { name: 'Seed Audio 1.5 (Fal)', category: 'ByteDance', unit: 's', t2aId: 'bytedance/seed-audio-1.5/text-to-audio', kind: 'voice', provider: 'fal', supportsAudioRef: true,
+    prices: [{ resolution: 'std', cost: 0.0025 }] },
+  { name: 'Seed Audio 1.5 (APIMart)', category: 'ByteDance', unit: 's', t2aId: 'apimart/seed-audio-1.5', kind: 'voice', provider: 'apimart', supportsAudioRef: true,
+    prices: [{ resolution: 'std', cost: 0.0025 }] },
+  { name: 'Seed Audio 1.5 (BytePlus)', category: 'ByteDance', unit: 's', t2aId: 'dola-seed-audio-1-5-261128', kind: 'voice', provider: 'byteplusark', supportsAudioRef: true,
+    prices: [{ resolution: 'std', cost: 0.0025 }] },
 
   // Missing Music Generation models
   { name: 'ElevenLabs Music v2.5', category: 'ElevenLabs', unit: 's', t2aId: 'elevenlabs-music-v2-5', kind: 'music', provider: 'elevenlabs', engine: 'elevenlabs',
@@ -2100,6 +2172,8 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
     if (model.t2vId === 'apimart/kling-v4/edit') return Math.min(secs, 30)
     // HappyWan Edit: source videos total at most 45 s
     if (isHappyWanModel(model)) return Math.min(secs, 45)
+    // Kandinsky Video SR trims the source to 15 s
+    if (model.t2vId === 'kandinsky/video-sr/v2') return Math.min(secs, 15)
     return secs
   }
   if ((model.t2vId?.startsWith('kling-3') || model.t2vId?.startsWith('kling-video/v3') || model.t2vId?.startsWith('klingai/kling-3')) && ctx.multiSceneSeconds && ctx.multiSceneSeconds.length > 0) {

@@ -95,6 +95,23 @@ const electronAPI = {
     cancelTask: (taskId: string) => ipcRenderer.invoke('pruna:task:cancel', taskId),
     models: () => ipcRenderer.invoke('pruna:models:list'),
   },
+  vidu: {
+    createAvatar: (input: any) => ipcRenderer.invoke('vidu:live:createAvatar', input),
+    createEditing: (input: any) => ipcRenderer.invoke('vidu:live:createEditing', input),
+    recaption: (prompt: string, images?: string[]) => ipcRenderer.invoke('vidu:live:recaption', prompt, images),
+    status: (liveId: string) => ipcRenderer.invoke('vidu:live:status', liveId),
+    recording: (liveId: string) => ipcRenderer.invoke('vidu:live:recording', liveId),
+  },
+  layers: {
+    capabilities: () => ipcRenderer.invoke('layers:capabilities'),
+    estimate: (req: any) => ipcRenderer.invoke('layers:estimate', req),
+    run: (req: any) => ipcRenderer.invoke('layers:run', req),
+    listProjects: () => ipcRenderer.invoke('layers:projects:list'),
+    loadProject: (id: string) => ipcRenderer.invoke('layers:projects:load', id),
+    saveProject: (project: any, pixels: Record<string, Uint8Array>) => ipcRenderer.invoke('layers:projects:save', project, pixels),
+    deleteProject: (id: string) => ipcRenderer.invoke('layers:projects:delete', id),
+    export: (format: string, defaultName: string, bytes: Uint8Array) => ipcRenderer.invoke('layers:export', format, defaultName, bytes),
+  },
   balances: {
     list: () => ipcRenderer.invoke('balances:list'),
   },
@@ -121,6 +138,10 @@ const electronAPI = {
     reference: (id: string) => ipcRenderer.invoke('voiceClone:reference', id),
     reclone: (id: string) => ipcRenderer.invoke('voiceClone:reclone', id),
     generate: (params: any) => ipcRenderer.invoke('voiceClone:generate', params),
+    generations: () => ipcRenderer.invoke('voiceClone:generations'),
+  },
+  seedAudio: {
+    byteplus: (params: any) => ipcRenderer.invoke('seedAudio:byteplus', params),
   },
   transcription: {
     info: () => ipcRenderer.invoke('transcription:info'),

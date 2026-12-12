@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Scale, X, Trophy, Video, Image as ImageIcon, KeyRound, Power, Check, Loader, ExternalLink } from 'lucide-react'
-import { VIDEO_MODELS, IMAGE_MODELS, calcVideoCost, calcCost, cleanModelName, type ModelPricing } from '../../lib/models'
+import { Scale, X, Trophy, Video, Image as ImageIcon, AudioLines, KeyRound, Power, Check, Loader, ExternalLink } from 'lucide-react'
+import { VIDEO_MODELS, IMAGE_MODELS, AUDIO_MODELS, calcVideoCost, calcCost, cleanModelName, type ModelPricing } from '../../lib/models'
 import { ProviderLogo, getProviderForModel } from '../icons/ProviderLogos'
 import { useProvidersStore, isModelConfigured, PROVIDER_DEFS, type ProviderId } from '../../stores/providers-store'
 import { cn } from '@/lib/utils'
@@ -9,6 +9,8 @@ import { PRICE_COMPARISONS, comparisonModelId, type ComparisonKind } from '../..
 
 const DURATIONS = [5, 10, 15]
 const IMAGE_COUNTS = [1, 4, 10]
+/** Seconds of generated audio */
+const AUDIO_DURATIONS = [30, 60, 300]
 
 interface Props {
   /** Comparison opened first (defaults to the first one of `initialKind`) */
@@ -27,6 +29,7 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
   const [comparisonId, setComparisonId] = useState(initialComparisonId || firstOfKind(initialKind).id)
   const [seconds, setSeconds] = useState(5)
   const [imageCount, setImageCount] = useState(1)
+  const [audioSeconds, setAudioSeconds] = useState(60)
   const [withInputVideo, setWithInputVideo] = useState(false)
   const [onlyConfigured, setOnlyConfigured] = useState(false)
   // Quick setup: inline API key editor for one provider, opened from its row
@@ -72,11 +75,12 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
 
   const comparison = PRICE_COMPARISONS.find(c => c.id === comparisonId) || PRICE_COMPARISONS[0]
   const isVideo = comparison.kind === 'video'
-  const quantity = isVideo ? seconds : imageCount
+  const isAudio = comparison.kind === 'audio'
+  const quantity = isVideo ? seconds : isAudio ? audioSeconds : imageCount
 
   const rows = useMemo(() => {
     const providerOrder = PROVIDER_DEFS.map(p => p.id as string)
-    const catalog = comparison.kind === 'video' ? VIDEO_MODELS : IMAGE_MODELS
+    const catalog = comparison.kind === 'video' ? VIDEO_MODELS : comparison.kind === 'audio' ? AUDIO_MODELS : IMAGE_MODELS
     return comparison.modelIds
       .map(id => catalog.find(m => comparisonModelId(m, comparison.kind) === id))
       .filter((m): m is ModelPricing => !!m)
@@ -96,7 +100,10 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
                 requestedSeconds: seconds,
                 inputVideoSeconds: withInputVideo ? seconds : 0,
               }).totalDollars
-            : calcCost(model, label, undefined, imageCount).totalDollars
+            : comparison.kind === 'audio'
+              // Flat rate per second of generated audio
+              ? (model.prices.find(p => p.resolution === label)?.cost || 0) * audioSeconds
+              : calcCost(model, label, undefined, imageCount).totalDollars
           cells[res] = { unit: total / quantity, total, label }
         }
         const provider = getProviderForModel(model)
@@ -107,7 +114,7 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
       })
       .filter(r => !onlyConfigured || r.configured)
       .sort((a, b) => providerOrder.indexOf(a.provider) - providerOrder.indexOf(b.provider))
-  }, [comparison, seconds, imageCount, quantity, withInputVideo, onlyConfigured, configuredProviders, keys, disabledProviders])
+  }, [comparison, seconds, imageCount, audioSeconds, quantity, withInputVideo, onlyConfigured, configuredProviders, keys, disabledProviders])
 
   // Cheapest provider per resolution
   const best = useMemo(() => {
@@ -120,7 +127,8 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
   }, [rows, comparison])
 
   const providerLabel = (id: string) => PROVIDER_DEFS.find(p => p.id === id)?.label || id
-  const unitSuffix = isVideo ? '/s' : '/img'
+  const unitSuffix = isVideo ? '/s' : isAudio ? '/min' : '/img'
+  const quantityLabel = (n: number) => isVideo ? `${n}s` : isAudio ? (n >= 60 ? `${n / 60} min` : `${n}s`) : `${n} img`
 
   return createPortal(
     <div className="modal-scrim z-[100] flex items-center justify-center p-4" onClick={onClose}>
@@ -137,14 +145,14 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
             <div>
               <h2 className="text-title text-ink">Comparador de precios</h2>
               <p className="text-meta text-ink-muted">
-                {isVideo ? 'Precio por segundo de vídeo generado en cada proveedor' : 'Precio por imagen generada en cada proveedor'}
+                {isVideo ? 'Precio por segundo de vídeo generado en cada proveedor' : isAudio ? 'Precio por minuto de audio generado en cada proveedor' : 'Precio por imagen generada en cada proveedor'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-3">
             {/* Kind tabs */}
             <div className="flex gap-0.5 bg-surface-soft rounded-pill p-0.5 border border-hairline">
-              {([['video', 'Vídeo', Video], ['image', 'Imagen', ImageIcon]] as const).map(([kind, label, Icon]) => (
+              {([['video', 'Vídeo', Video], ['image', 'Imagen', ImageIcon], ['audio', 'Audio', AudioLines]] as const).map(([kind, label, Icon]) => (
                 <button
                   key={kind}
                   onClick={() => { if (comparison.kind !== kind) setComparisonId(firstOfKind(kind).id) }}
@@ -187,20 +195,20 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
             <div className="flex items-center gap-2">
-              <span className="eyebrow">{isVideo ? 'Duración' : 'Cantidad'}</span>
+              <span className="eyebrow">{isVideo || isAudio ? 'Duración' : 'Cantidad'}</span>
               <div className="flex gap-0.5 bg-surface-soft rounded-pill p-0.5 border border-hairline">
-                {(isVideo ? DURATIONS : IMAGE_COUNTS).map(n => {
-                  const active = isVideo ? seconds === n : imageCount === n
+                {(isVideo ? DURATIONS : isAudio ? AUDIO_DURATIONS : IMAGE_COUNTS).map(n => {
+                  const active = isVideo ? seconds === n : isAudio ? audioSeconds === n : imageCount === n
                   return (
                     <button
                       key={n}
-                      onClick={() => (isVideo ? setSeconds(n) : setImageCount(n))}
+                      onClick={() => (isVideo ? setSeconds(n) : isAudio ? setAudioSeconds(n) : setImageCount(n))}
                       className={cn(
                         'px-2.5 py-0.5 rounded-pill text-xs font-emphasis transition-colors',
                         active ? 'bg-accent-600 text-on-accent' : 'text-ink-muted hover:text-ink'
                       )}
                     >
-                      {isVideo ? `${n}s` : `${n} img`}
+                      {quantityLabel(n)}
                     </button>
                   )
                 })}
@@ -285,7 +293,8 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
                         )
                       }
                       const isBest = best[res] != null && Math.abs(cell.total - best[res]) < 1e-9
-                      const canUse = !!onUse && row.configured
+                      // The composers that open the comparator pick image / video models only
+                      const canUse = !!onUse && row.configured && !isAudio
                       return (
                         <td key={res} className={cn('p-0', dim)}>
                           <button
@@ -308,16 +317,16 @@ export function PriceComparatorModal({ initialComparisonId, initialKind = 'video
                               </span>
                             )}
                             <div className="text-sm font-strong tabular-nums">
-                              ${cell.unit.toFixed(3)}<span className="text-[10px] font-normal opacity-60">{unitSuffix}</span>
+                              ${(isAudio ? cell.unit * 60 : cell.unit).toFixed(3)}<span className="text-[10px] font-normal opacity-60">{unitSuffix}</span>
                             </div>
-                            {!isVideo && cell.unit > 0 && (
+                            {!isVideo && !isAudio && cell.unit > 0 && (
                               <div className="text-[10px] opacity-60 tabular-nums">
                                 {Math.floor(1 / cell.unit + 1e-9).toLocaleString('es')} img por $1
                               </div>
                             )}
                             {quantity > 1 && (
                               <div className="text-[10px] opacity-60 tabular-nums">
-                                ${cell.total.toFixed(2)} · {isVideo ? `${quantity}s` : `${quantity} img`}
+                                ${cell.total.toFixed(isAudio ? 3 : 2)} · {quantityLabel(quantity)}
                               </div>
                             )}
                           </button>

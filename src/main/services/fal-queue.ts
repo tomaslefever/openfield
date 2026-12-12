@@ -9,6 +9,7 @@ import { redactPayload } from './payload-redact'
 import { persistMediaToAssets, hydratePayloadMedia } from './media-persist'
 import { FalApiClient, getFalModel, resolveFalModelId, type FalImageResult, type FalVideoResult, type FalAudioResult, type FalResult, type FalRequestUrls } from './fal'
 import { registerRecoverableProvider, readApiKey, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
+import { SEED_AUDIO_LANGUAGES, SEED_AUDIO_MAX_PROMPT, SEED_AUDIO_MAX_REFERENCE_AUDIOS, normalizeSeedAudioLanguage } from './kie/seed-audio'
 
 /** Polling URLs fal returned on submit (older tasks have none: the client derives them from the model id) */
 function falUrls(payload: any): FalRequestUrls {
@@ -104,9 +105,10 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     const model = getFalModel(id)
     if (model?.type === 'image') {
       if (id.startsWith('openai/gpt-image-2.6/')) return this.buildGptImage26Input(payload)
-      if (id.startsWith('blackforestlabs/flux-3/')) return this.buildFlux3ImageInput(payload)
+      if (id.startsWith('blackforestlabs/flux-3/') || id.startsWith('blackforestlabs/flux-3.1/')) return this.buildFlux3ImageInput(payload)
       if (id.startsWith('ideogram/v4.5')) return this.buildIdeogram45Input(payload)
       if (id.startsWith('krea/v3/')) return this.buildKrea3Input(payload)
+      if (id === 'kandinsky/image-sr/v2') return this.buildKandinskyImageSrInput(payload)
       return this.buildImageInput(payload, model)
     }
     if (model?.type === 'audio') return this.buildAudioInput(payload)
@@ -117,6 +119,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     const text = payload.prompt || payload.text || ''
     const seconds = (min: number, max: number, fallback: number) =>
       Math.min(max, Math.max(min, Math.round(Number(payload.duration) || fallback)))
+    if (String(payload.model || '').startsWith('bytedance/seed-audio-1.5/')) return this.buildSeedAudioInput(payload)
     switch (payload.model) {
       case 'xai/tts/v1': {
         // Grok TTS: lowercase voice names and BCP-47 languages; anything else falls back to defaults
@@ -155,6 +158,81 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     if (payload.voiceLanguage) input.language = payload.voiceLanguage
     if (payload.duration) input.duration = Number(payload.duration)
     return input
+  }
+
+  /**
+   * Seed Audio 1.5 (bytedance/seed-audio-1.5/*): text-to-audio (prompt, up to 6 reference audios
+   * or one image), video-dubbing (video + prompt → audio track), video-translation (video in
+   * Chinese or English → dubbed video + audio in target_language) and stem-separation (audio →
+   * one track per stem).
+   */
+  private buildSeedAudioInput(payload: any): Record<string, any> {
+    const mode = String(payload.model).split('/').pop()
+    const { images, videos, audios } = this.collectMedia(payload)
+    const prompt = String(payload.prompt || payload.text || '').trim()
+    if (prompt.length > SEED_AUDIO_MAX_PROMPT) {
+      throw new Error(`Seed Audio 1.5 acepta hasta ${SEED_AUDIO_MAX_PROMPT.toLocaleString('es')} caracteres en el prompt.`)
+    }
+    const input: Record<string, any> = {}
+    const format = String(payload.outputFormat || '').toLowerCase()
+    if (['mp3', 'wav', 'ogg_opus'].includes(format)) input.output_format = format
+    if ([8000, 16000, 24000, 32000, 44100, 48000].includes(Number(payload.sampleRate))) input.sample_rate = Number(payload.sampleRate)
+    const voiceControls = () => {
+      const range = (v: unknown, min: number, max: number) => {
+        const n = Number(v)
+        return v != null && v !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined
+      }
+      const speed = range(payload.speed, 0.5, 2)
+      if (speed !== undefined && speed !== 1) input.speed = speed
+      const volume = range(payload.volume, 0.5, 2)
+      if (volume !== undefined && volume !== 1) input.volume = volume
+      const pitch = range(payload.pitch, -12, 12)
+      if (pitch !== undefined && Math.round(pitch) !== 0) input.pitch = Math.round(pitch)
+    }
+    const references = () => {
+      if (audios.length > SEED_AUDIO_MAX_REFERENCE_AUDIOS) {
+        throw new Error(`Seed Audio 1.5 admite como máximo ${SEED_AUDIO_MAX_REFERENCE_AUDIOS} audios de referencia.`)
+      }
+      if (audios.length) input.audio_urls = audios
+    }
+
+    switch (mode) {
+      case 'text-to-audio':
+        if (!prompt) throw new Error('Seed Audio 1.5 requiere un prompt.')
+        if (audios.length && images.length) throw new Error('Seed Audio 1.5 acepta audios de referencia o una imagen, no ambos.')
+        input.prompt = prompt
+        references()
+        if (!audios.length && images[0]) input.image_url = images[0]
+        voiceControls()
+        return input
+      case 'video-dubbing':
+        if (!videos[0]) throw new Error('Seed Audio 1.5 Video Dubbing requiere un video (MP4 o MOV, 4–360 s).')
+        if (!prompt) throw new Error('Seed Audio 1.5 Video Dubbing requiere un prompt con el texto hablado completo.')
+        input.video_url = videos[0]
+        input.prompt = prompt
+        references()
+        voiceControls()
+        return input
+      case 'video-translation': {
+        if (!videos[0]) throw new Error('Seed Audio 1.5 Video Translation requiere un video con voz en chino o inglés.')
+        const language = normalizeSeedAudioLanguage(payload.targetLanguage)
+        if (!language) throw new Error(`Seed Audio 1.5 Video Translation requiere un idioma de destino: ${SEED_AUDIO_LANGUAGES.join(', ')}.`)
+        input.video_url = videos[0]
+        input.target_language = language
+        const glossaries = (Array.isArray(payload.glossaries) ? payload.glossaries : [])
+          .filter((g: any) => g?.source && g?.target)
+          .map((g: any) => ({ source: String(g.source).slice(0, 256), target: String(g.target).slice(0, 256) }))
+        if (glossaries.length) input.glossaries = glossaries
+        if (['low', 'medium', 'high'].includes(payload.dialogueEnhancement)) input.dialogue_enhancement = payload.dialogueEnhancement
+        return input
+      }
+      case 'stem-separation':
+        if (!audios[0]) throw new Error('Seed Audio 1.5 Stem Separation requiere un audio (MP3 o WAV, 2–360 s).')
+        input.audio_url = audios[0]
+        if (prompt) input.prompt = prompt
+        return input
+    }
+    throw new Error(`Endpoint de Seed Audio 1.5 no soportado: ${payload.model}`)
   }
 
   /**
@@ -289,6 +367,40 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       input.aspect_ratio = aspectRatio
     } else {
       input.aspect_ratio = aspectRatio
+    }
+    return input
+  }
+
+  /**
+   * FLUX 3.1 Video on fal: text-to-video; image-to-video (one start frame, no end frame);
+   * reference-to-video (1–8 images, videos and audios in total, cited in the prompt as "image 1" /
+   * "video 1" / "audio 1"). 5–20 s, always with audio; 4K is "2160p".
+   */
+  private buildFlux31VideoInput(payload: any): Record<string, any> {
+    const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
+    const res = String(payload.resolution || '720p').toLowerCase()
+    const aspect = String(payload.aspectRatio || 'auto')
+    const input: Record<string, any> = {
+      prompt: payload.prompt || '',
+      // Integer literal, like FLUX 3 Max
+      duration: Math.min(20, Math.max(5, Math.round(Number(payload.duration) || 5))),
+      resolution: res === '4k' || res === '2160p' ? '2160p' : ['720p', '1080p', '1440p'].includes(res) ? res : '720p',
+      aspect_ratio: ['21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'].includes(aspect) ? aspect : 'auto',
+    }
+    if (lastFrame) throw new Error('FLUX 3.1 Video no admite último fotograma.')
+    if (payload.model.endsWith('/image-to-video')) {
+      const start = firstFrame || images[0]
+      if (!start) throw new Error('FLUX 3.1 Video (imagen a video) necesita una imagen inicial.')
+      input.image_url = start
+    } else if (payload.model.endsWith('/reference-to-video')) {
+      // A first frame picked as such still travels as the first reference image
+      const refImages = [...(firstFrame ? [firstFrame] : []), ...images]
+      const total = refImages.length + videos.length + audios.length
+      if (total < 1) throw new Error('FLUX 3.1 Video (referencias) necesita al menos una referencia.')
+      if (total > 8) throw new Error('FLUX 3.1 Video admite como máximo 8 referencias entre imágenes, videos y audios.')
+      if (refImages.length) input.image_urls = refImages
+      if (videos.length) input.video_urls = videos
+      if (audios.length) input.audio_urls = audios
     }
     return input
   }
@@ -473,13 +585,50 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return input
   }
 
+  /**
+   * Kandinsky Video SR 2.0: one source video upscaled ×2 / ×2.25 / ×4 (the "resolution" option).
+   * fal resamples it to 24 fps and trims it to 15 s; audio is kept.
+   */
+  private buildKandinskyVideoSrInput(payload: any): Record<string, any> {
+    const { videos } = this.collectMedia(payload)
+    if (!videos[0]) throw new Error('Kandinsky Video SR requiere un video de origen (hasta 15 s).')
+    const factor = parseFloat(String(payload.resolution || ''))
+    const input: Record<string, any> = {
+      video_url: videos[0],
+      upscale_factor: [2, 2.25, 4].includes(factor) ? factor : 2,
+    }
+    if (Number.isInteger(payload.seed)) input.seed = payload.seed
+    return input
+  }
+
+  /**
+   * Kandinsky Image SR 2.0: one source image upscaled ×1 (restore) / ×2 / ×4 (the "resolution"
+   * option), longest side up to 8192 px. Creativity 0 (faithful, best for text) to 8; default 4.
+   */
+  private buildKandinskyImageSrInput(payload: any): Record<string, any> {
+    const { images, firstFrame } = this.collectMedia(payload)
+    const image = images[0] || firstFrame
+    if (!image) throw new Error('Kandinsky Image SR requiere una imagen de origen.')
+    const factor = parseInt(String(payload.resolution || ''), 10)
+    const input: Record<string, any> = {
+      image_url: image,
+      upscale_factor: [1, 2, 4].includes(factor) ? factor : 4,
+      output_format: 'png',
+    }
+    const creativity = Number(payload.creativity)
+    if (Number.isInteger(creativity) && creativity >= 0 && creativity <= 8) input.creativity = creativity
+    return input
+  }
+
   private buildVideoInput(payload: any): Record<string, any> {
     const videoId = String(payload.model || '')
+    if (videoId === 'kandinsky/video-sr/v2') return this.buildKandinskyVideoSrInput(payload)
     if (videoId.startsWith('kling/v4/flash/')) return this.buildKlingV4FlashInput(payload)
     if (videoId === 'minimax/h3-max/relight') return this.buildH3RelightInput(payload)
     if (videoId.startsWith('fal-ai/sync-lipsync/v3')) return this.buildSync3Input(payload)
     if (videoId === 'fal-ai/bytedance-upscaler/upscale/video') return this.buildBytedanceUpscaleInput(payload)
     if (String(payload.model || '').startsWith('blackforestlabs/flux-3-max/')) return this.buildFlux3MaxInput(payload)
+    if (String(payload.model || '').startsWith('blackforestlabs/flux-3.1/')) return this.buildFlux31VideoInput(payload)
     if (String(payload.model || '').startsWith('kling/v4/')) return this.buildKlingV4Input(payload)
     if (String(payload.model || '').startsWith('bytedance/seedance-2.5/us/')) return this.buildSeedance25Input(payload)
     if (String(payload.model || '').startsWith('alibaba/happy-wan/')) return this.buildHappyWanInput(payload)
@@ -573,14 +722,18 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return input
   }
 
-  /** FLUX 3 text-to-image / edit-image (1–10 references). Resolution tiers are lowercase (1k/2k/4k). */
+  /**
+   * FLUX 3 and FLUX 3.1 (quality and fast) text-to-image / edit-image (1–10 references).
+   * Resolution tiers are lowercase; FLUX 3.1 only takes 1k / 2k / 4k.
+   */
   private buildFlux3ImageInput(payload: any): Record<string, any> {
     const { images } = this.collectMedia(payload)
     const res = String(payload.resolution || '1K').toLowerCase()
     const aspect = String(payload.aspectRatio || 'auto')
+    const tiers = String(payload.model).startsWith('blackforestlabs/flux-3.1/') ? ['1k', '2k', '4k'] : ['768sq', '1k', '1.5k', '2k', '4k']
     const input: Record<string, any> = {
       prompt: payload.prompt || '',
-      resolution: ['768sq', '1k', '1.5k', '2k', '4k'].includes(res) ? res : '1k',
+      resolution: tiers.includes(res) ? res : '1k',
       aspect_ratio: FLUX3_ASPECT_RATIOS.includes(aspect) ? aspect : 'auto',
       output_format: 'png',
     }
@@ -705,11 +858,13 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
   private async handleSuccess(task: any, result: FalResult) {
     const raw = getRawDb()
     const taskPayload = typeof task.payload === 'string' ? JSON.parse(task.payload) : (task.payload || {})
-    const isImage = task.type === 'image' || !!(result as FalImageResult).images
+    // Single-image endpoints (Kandinsky Image SR) answer { image } instead of { images: [] }
+    const singleImage = (result as any).image?.url ? [(result as any).image] : []
+    const isImage = task.type === 'image' || !!(result as FalImageResult).images || singleImage.length > 0
     const isAudio = task.type === 'audio' || !!(result as any).audio_url || !!(result as any).audio_file || !!(result as any).audio
 
     if (isImage) {
-      await this.handleImageSuccess(task, taskPayload, (result as FalImageResult).images || [])
+      await this.handleImageSuccess(task, taskPayload, (result as FalImageResult).images || singleImage)
       return
     }
 
@@ -864,7 +1019,14 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
 
   private async handleAudioSuccess(task: any, taskPayload: any, result: any) {
     const raw = getRawDb()
-    const audioData = result?.audio_url || result?.audio_file || result?.audio || result
+    // Seed Audio 1.5 stem separation answers { stems: [{ audio, type, description }] }: the first
+    // stem fills the placeholder, the rest become extra assets of the same task
+    const stems: any[] = Array.isArray(result?.stems) ? result.stems.filter((s: any) => s?.audio?.url) : []
+    const stemParams = (stem: any) => JSON.stringify({
+      ...redactPayload(taskPayload),
+      ...(stem ? { stem: stem.type || '', stemDescription: stem.description || '' } : {}),
+    })
+    const audioData = stems[0]?.audio || result?.audio_url || result?.audio_file || result?.audio || result
     const remoteUrl = typeof audioData === 'string' ? audioData : (audioData?.url || null)
 
     if (!remoteUrl) {
@@ -913,7 +1075,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
         file_size: buffer.length,
         model_used: taskPayload?.model || '',
         prompt: taskPayload?.prompt || '',
-        parameters: JSON.stringify(redactPayload(taskPayload)),
+        parameters: stemParams(stems[0]),
       })
     } catch (err: any) {
       logRun(raw, task.taskId, 'download-error', `Download failed: ${err.message}`, null, 'error')
@@ -925,8 +1087,42 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
         type: 'audio',
         model_used: taskPayload?.model || '',
         prompt: taskPayload?.prompt || '',
-        parameters: JSON.stringify(redactPayload(taskPayload)),
+        parameters: stemParams(stems[0]),
       })
+    }
+
+    // Extra outputs: the other stems, and the dubbed video of Seed Audio 1.5 video translation
+    const extras: { kind: 'audio' | 'video'; file: any; parameters: string }[] = [
+      ...stems.slice(1).map((stem: any) => ({ kind: 'audio' as const, file: stem.audio, parameters: stemParams(stem) })),
+      ...(result?.video?.url ? [{ kind: 'video' as const, file: result.video, parameters: stemParams(null) }] : []),
+    ]
+    for (const extra of extras) {
+      const extraId = crypto.randomUUID()
+      const extraMime = extra.file.content_type || (extra.kind === 'video' ? 'video/mp4' : 'audio/mpeg')
+      const extraExt = extra.kind === 'video' ? 'mp4' : /wav/.test(extraMime) ? 'wav' : /ogg/.test(extraMime) ? 'ogg' : 'mp3'
+      const extraDir = workspaceAssetSubDir(extra.kind, taskWs)
+      let extraPath: string | null = null
+      let extraSize = 0
+      try {
+        const resp = await fetch(extra.file.url)
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+        const buffer = Buffer.from(await resp.arrayBuffer())
+        await fs.mkdir(extraDir, { recursive: true })
+        extraPath = `${extraDir}/${extraId}.${extraExt}`
+        await fs.writeFile(extraPath, buffer)
+        extraSize = buffer.length
+      } catch (err: any) {
+        // Kept with its remote URL so it still plays from the gallery
+        logRun(raw, task.taskId, 'download-error', `Extra output download failed: ${err.message}`, null, 'error')
+      }
+      raw.prepare(
+        `INSERT INTO assets (id, type, file_path, local_path, file_name, mime_type, model_used, provider, prompt, parameters, file_size, credits_used, task_id, workspace_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        extraId, extra.kind, extra.file.url, extraPath, extraPath ? `${extraId}.${extraExt}` : `remote-${extra.kind}-${extraId}`, extraMime,
+        taskPayload?.model || '', 'fal', taskPayload?.prompt || '', extra.parameters,
+        extraSize, 0, task.taskId, taskWs, Date.now(), Date.now()
+      )
     }
 
     raw.prepare(

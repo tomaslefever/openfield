@@ -16,6 +16,7 @@ const IMAGE_GEN_MODELS: ImageModelOption[] = [
   { id: 'gpt-image-2-image-to-image', name: 'GPT Image 2 I2I', category: 'OpenAI' },
   { id: 'nano-banana-2', name: 'Nano Banana 2', category: 'Google' },
   { id: 'nano-banana-2-1', name: 'Nano Banana 2.1', category: 'Google' },
+  { id: 'nano-banana-3', name: 'Nano Banana 3', category: 'Google' },
   { id: 'nano-banana-2-lite', name: 'Nano Banana 2 Lite', category: 'Google' },
   { id: 'seedream-5-pro-text-to-image', name: 'Seedream 5 Pro', category: 'Seedream' },
   { id: 'seedream-5-pro-image-to-image', name: 'Seedream 5 Pro I2I', category: 'Seedream' },

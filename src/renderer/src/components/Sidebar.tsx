@@ -10,6 +10,7 @@ import {
   Settings,
   Search,
   AudioLines,
+  Frame,
   Mic,
   KeyRound,
   GalleryHorizontalEnd,
@@ -32,6 +33,7 @@ import {
 
 const NAV_ITEMS: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: 'library', label: 'Playground', icon: Sparkles },
+  { page: 'canvas', label: 'Canvas', icon: Frame },
   { page: 'voice', label: 'Voice Generation', icon: Mic },
   { page: 'music', label: 'Music Generation', icon: AudioLines },
   { page: 'elements', label: 'Elements', icon: Shapes },

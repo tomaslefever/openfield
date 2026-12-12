@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo, memo } from 'react'
-import { Coins, Loader, AlertCircle, Copy, Check, Cloud, CheckSquare, Square, Search, X, Star, Box, Clapperboard, Eraser, ImageIcon, Clock } from 'lucide-react'
+import { Coins, Loader, AlertCircle, Copy, Check, Cloud, CheckSquare, Square, Search, X, Star, Box, Clapperboard, Eraser, ImageIcon, Clock, Layers as LayersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAppStore } from '../stores/app-store'
 import { PromptComposer, type PromptComposerHandle } from '../components/PromptComposer'
@@ -42,18 +42,26 @@ const MODEL_NAMES: Record<string, string> = {
   'blackforestlabs/flux-3/text-to-image': 'FLUX 3',
   'blackforestlabs/flux-3/edit-image': 'FLUX 3 Edit',
   'black-forest-labs/flux-3-image': 'FLUX 3',
+  'blackforestlabs/flux-3.1/text-to-image': 'FLUX 3.1',
+  'blackforestlabs/flux-3.1/edit-image': 'FLUX 3.1 Edit',
+  'blackforestlabs/flux-3.1/fast/text-to-image': 'FLUX 3.1 Fast',
+  'blackforestlabs/flux-3.1/fast/edit-image': 'FLUX 3.1 Fast Edit',
+  'black-forest-labs/flux-3.1-image': 'FLUX 3.1',
+  'replicate/black-forest-labs/flux-3.1-image-fast': 'FLUX 3.1 Fast',
   'ideogram/v4.5': 'Ideogram 4.5',
   'ideogram/v4.5/edit': 'Ideogram 4.5 Edit',
   'ideogram-ai/ideogram-4-5': 'Ideogram 4.5',
   'ideogram-ai/ideogram-4-5-precise-edit': 'Ideogram 4.5 Precise Edit',
   'krea/v3/text-to-image': 'Krea 3',
   'krea/v3/edit': 'Krea 3 Edit',
+  'kandinsky/image-sr/v2': 'Kandinsky Image SR 2.0',
   'krea/krea-3': 'Krea 3',
   'flux-3/klein-text-to-image': 'FLUX 3 Klein',
   'flux-3/klein-edit-image': 'FLUX 3 Klein Edit',
   'recraft/remove-background': 'Remove Background',
   'nano-banana-2': 'Nano Banana 2',
   'nano-banana-2-1': 'Nano Banana 2.1',
+  'nano-banana-3': 'Nano Banana 3',
   'seedream/5-pro-text-to-image': 'Seedream 5 Pro',
   'seedream/5-pro-image-to-image': 'Seedream 5 Pro I2I',
   'seedream-5-pro-text-to-image': 'Seedream 5 Pro',
@@ -66,6 +74,9 @@ const MODEL_NAMES: Record<string, string> = {
   'google/nano-banana-2.1': 'Nano Banana 2.1',
   'google/nano-banana-2.1/edit': 'Nano Banana 2.1 Edit',
   'replicate/google/nano-banana-2.1': 'Nano Banana 2.1',
+  'google/nano-banana-3': 'Nano Banana 3',
+  'google/nano-banana-3/edit': 'Nano Banana 3 Edit',
+  'replicate/google/nano-banana-3': 'Nano Banana 3',
   'fal-ai/nano-banana-pro': 'Nano Banana Pro',
   'fal-ai/nano-banana-pro/edit': 'Nano Banana Pro Edit',
   'fal-ai/recraft/v4/text-to-image': 'Recraft V4',
@@ -660,6 +671,7 @@ export function ImageGenPage() {
                 setSelectedAsset(null)
               } catch (err) { console.error('Reference failed:', err) }
             } },
+            { icon: LayersIcon, label: 'Separar en capas', onClick: () => { useAppStore.getState().openInLayers({ id: selectedAsset.id, name: selectedAsset.fileName || selectedAsset.file_name || 'Imagen' }); setSelectedAsset(null) } },
             { icon: Eraser, label: 'Quitar fondo', onClick: async () => {
               try {
                 const results = await (window as any).electronAPI?.assets.readBase64([selectedAsset.id])

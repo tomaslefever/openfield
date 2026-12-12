@@ -12,6 +12,7 @@ import { ApimartApiClient, getApimartModel, APIMART_MODE_SUFFIX_RE, type Apimart
 import { registerRecoverableProvider, readApiKey, RemoteJobFailedError, forgetFailedJob, markPlaceholderFailed, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { resolveAssetFileForUpload, prepareUploadFile } from './asset-file'
 import { updateDraftAssetFlags, releaseDraftOfFinal } from './draft-final'
+import { SEED_AUDIO_LANGUAGES, SEED_AUDIO_MAX_PROMPT, SEED_AUDIO_MAX_REFERENCE_AUDIOS, normalizeSeedAudioLanguage } from './kie/seed-audio'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -243,6 +244,8 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       logRun(raw, taskId, 'submit-body', `APIMart ${modelDef.builder} request`, body)
       const submitRes: any = modelDef.builder === 'flowmusic'
         ? await this.apiClient.generateMusic(body)
+        : modelDef.builder === 'seed-audio'
+          ? await this.apiClient.generateAudio(body)
         : modelDef.type === 'image' || isImage
           ? await this.apiClient.generateImage(body)
           : await this.apiClient.generateVideo(body)
@@ -426,6 +429,71 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         }
       }
 
+      case 'seed-audio': {
+        // docs.apimart.ai/en/api-reference/audios/seed-audio-1-5/generation: one model, three
+        // task types. generate: prompt + up to 6 reference audios, or one image, or one video;
+        // separate: one audio (+ optional prompt); dubbing: one video + target language.
+        const requested = String(payload?.seedAudioTask || payload?.taskType || 'generate').toLowerCase()
+        const taskType = requested === 'separate' || requested === 'dubbing' ? requested : 'generate'
+        if (prompt.length > SEED_AUDIO_MAX_PROMPT) {
+          throw new Error(`Seed Audio 1.5 acepta hasta ${SEED_AUDIO_MAX_PROMPT.toLocaleString('es')} caracteres en el prompt.`)
+        }
+        const media = await this.collectMedia(payload)
+        const format = String(payload?.outputFormat || '').toLowerCase()
+        const body: Record<string, any> = {
+          model: apiModel,
+          task_type: taskType,
+          ...(['mp3', 'wav', 'ogg_opus'].includes(format) ? { output_format: format } : {}),
+        }
+        const sampleRate = Number(payload?.sampleRate)
+        const audioConfig: Record<string, number> = {}
+        if ([8000, 16000, 24000, 32000, 44100, 48000].includes(sampleRate)) audioConfig.sample_rate = sampleRate
+
+        if (taskType === 'dubbing') {
+          if (!media.videos[0]) throw new Error('Seed Audio 1.5 (doblaje) requiere un video con voz en chino o inglés.')
+          const language = normalizeSeedAudioLanguage(payload?.targetLanguage)
+          if (!language) throw new Error(`Seed Audio 1.5 (doblaje) requiere un idioma de destino: ${SEED_AUDIO_LANGUAGES.join(', ')}.`)
+          const glossaries = (Array.isArray(payload?.glossaries) ? payload.glossaries : [])
+            .filter((g: any) => g?.source && g?.target)
+            .slice(0, 20)
+            .map((g: any) => ({ source: String(g.source), target: String(g.target) }))
+          body.video_urls = [media.videos[0]]
+          body.dubbing_config = {
+            target_language: language,
+            ...(glossaries.length ? { glossaries } : {}),
+            ...(['low', 'medium', 'high'].includes(payload?.dialogueEnhancement) ? { dialogue_enhancement: payload.dialogueEnhancement } : {}),
+          }
+          // The dubbed video is only returned when asked for
+          body.include = ['video_url']
+        } else if (taskType === 'separate') {
+          if (!media.audios[0]) throw new Error('Seed Audio 1.5 (separación) requiere un audio (MP3 o WAV, 2–360 s).')
+          body.audio_urls = [media.audios[0]]
+          // The docs mark the prompt as required for separation: default to the three standard tracks
+          body.prompt = prompt || 'Split this audio into separate tracks for vocals, sound effects, and background music.'
+        } else {
+          if (!prompt) throw new Error('Seed Audio 1.5 requiere un prompt.')
+          const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
+          if (media.audios.length > SEED_AUDIO_MAX_REFERENCE_AUDIOS) {
+            throw new Error(`Seed Audio 1.5 admite como máximo ${SEED_AUDIO_MAX_REFERENCE_AUDIOS} audios de referencia.`)
+          }
+          if (images.length && (media.audios.length || media.videos.length)) {
+            throw new Error('Seed Audio 1.5 acepta una imagen de referencia o audios / video, no ambos.')
+          }
+          // References are named @音频N upstream; the app's own spelling is "Audio N" (or @audioN)
+          body.prompt = retagPrompt(prompt, { audio: (n) => `@音频${n}` }).replace(/\bAudio (\d)\b/g, (_, n) => `@音频${n}`)
+          if (media.audios.length) body.audio_urls = media.audios
+          if (media.videos[0]) body.video_urls = [media.videos[0]]
+          if (images[0]) body.image_urls = [images[0]]
+          // speech_rate is -50..100; assumed to be a percentage over normal speed (0.5x..2x)
+          const speed = Number(payload?.speed)
+          if (Number.isFinite(speed) && speed > 0 && speed !== 1) audioConfig.speech_rate = clampInt((speed - 1) * 100, -50, 100, 0)
+          const pitch = Number(payload?.pitch)
+          if (Number.isFinite(pitch) && Math.round(pitch) !== 0) audioConfig.pitch_rate = clampInt(pitch, -12, 12, 0)
+        }
+        if (Object.keys(audioConfig).length) body.audio_config = audioConfig
+        return body
+      }
+
       case 'image-basic': {
         // Images with model / prompt / size / resolution / n / image_urls: Nano Banana 2 and Pro,
         // Imagen 4, GPT Image 2 and 2.5 Ext, Seedream 4.5 / 5.0, Qwen Image 3.0. Resolution is
@@ -473,6 +541,12 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         const images = [media.firstFrame, ...media.images].filter((u): u is string => !!u)
         const resolution = resStr.includes('4k') ? '4K' : resStr.includes('2k') ? '2K' : '1K'
         const allowed = modelDef.aspectRatios || []
+        // Nano Banana 3 only (docs.apimart.ai/en/api-reference/images/gemini-nano-banana-3/generation):
+        // thinking_level minimal | medium | high (default medium; "low" is a 400) and
+        // media_resolution low | medium | high | ultra_high (how closely references are read).
+        const isV3 = /nano-banana-3/.test(String(apiModel))
+        const thinking = String(payload?.thinking_level ?? payload?.thinkingLevel ?? '').toLowerCase()
+        const mediaRes = String(payload?.media_resolution ?? payload?.mediaResolution ?? '').toLowerCase()
         return {
           model: apiModel,
           prompt,
@@ -480,6 +554,8 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
           resolution,
           n: 1,
           ...(images.length > 0 ? { image_urls: images.slice(0, 14) } : {}),
+          ...(isV3 && ['minimal', 'medium', 'high'].includes(thinking) ? { thinking_level: thinking } : {}),
+          ...(isV3 && ['low', 'medium', 'high', 'ultra_high'].includes(mediaRes) ? { media_resolution: mediaRes } : {}),
         }
       }
 
@@ -1479,8 +1555,10 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
   }
 
   private async getStatus(task: any, apimartTaskId: string): Promise<ApimartTaskStatusResponse> {
-    // Flow Music tasks have their own query endpoint
-    if (task?.type === 'audio') {
+    // Flow Music tasks have their own query endpoint; Seed Audio 1.5 uses the common one
+    let taskModel = ''
+    try { taskModel = (typeof task?.payload === 'string' ? JSON.parse(task.payload) : task?.payload)?.model || '' } catch {}
+    if (task?.type === 'audio' && getApimartModel(taskModel)?.builder !== 'seed-audio') {
       return (await this.apiClient.getMusicTaskStatus(apimartTaskId)) as unknown as ApimartTaskStatusResponse
     }
     return this.apiClient.getTaskStatus(apimartTaskId)
@@ -1549,11 +1627,37 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       if (item?.wav_url) return item.wav_url
     }
 
+    // Seed Audio 1.5: result.audios[0].url, or its items[] (one per track) on separation
+    if (Array.isArray(result.audios) && result.audios.length > 0) {
+      const item = result.audios[0]
+      if (typeof item === 'string') return item
+      if (item?.url) return Array.isArray(item.url) ? item.url[0] : item.url
+      if (Array.isArray(item?.items) && item.items[0]?.url) return item.items[0].url
+    }
+
     if (result.url) {
       return Array.isArray(result.url) ? result.url[0] : result.url
     }
 
     return null
+  }
+
+  /**
+   * Outputs of a Seed Audio 1.5 task beyond the one extractOutputUrl returns: the other
+   * separated tracks (result.audios[0].items) and the dubbed video (result.dubbed_video).
+   */
+  private extractExtraOutputs(statusRes: ApimartTaskStatusResponse, primaryUrl: string | null): { kind: 'audio' | 'video'; url: string; stem?: string; description?: string }[] {
+    const data = statusRes.data || (statusRes as any)
+    const result: any = data.result || statusRes.result
+    if (!result) return []
+    const out: { kind: 'audio' | 'video'; url: string; stem?: string; description?: string }[] = []
+    const items = Array.isArray(result.audios?.[0]?.items) ? result.audios[0].items : []
+    for (const item of items) {
+      if (typeof item?.url === 'string' && item.url !== primaryUrl) out.push({ kind: 'audio', url: item.url, stem: item.type, description: item.description })
+    }
+    const video = typeof result.dubbed_video === 'string' ? result.dubbed_video : result.dubbed_video?.url
+    if (typeof video === 'string' && HTTP_RE.test(video)) out.push({ kind: 'video', url: video })
+    return out
   }
 
   private async handleSuccess(task: any, statusRes: ApimartTaskStatusResponse) {
@@ -1578,8 +1682,10 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       const isAudio = task.type === 'audio'
       const isImage = !isAudio && (task.type === 'image' || taskPayload?.mode === 'image')
       const isWav = isAudio && /\.wav(\?|$)/i.test(remoteUrl)
-      const ext = isImage ? 'png' : isAudio ? (isWav ? 'wav' : 'm4a') : 'mp4'
-      const mime = isImage ? 'image/png' : isAudio ? (isWav ? 'audio/wav' : 'audio/mp4') : 'video/mp4'
+      // Seed Audio 1.5 answers mp3 unless another format was asked for; Flow Music answers m4a
+      const isMp3 = isAudio && !isWav && (/\.mp3(\?|$)/i.test(remoteUrl) || (getApimartModel(taskPayload?.model)?.builder === 'seed-audio' && !/\.(m4a|ogg|opus)(\?|$)/i.test(remoteUrl)))
+      const ext = isImage ? 'png' : isAudio ? (isWav ? 'wav' : isMp3 ? 'mp3' : 'm4a') : 'mp4'
+      const mime = isImage ? 'image/png' : isAudio ? (isWav ? 'audio/wav' : isMp3 ? 'audio/mpeg' : 'audio/mp4') : 'video/mp4'
       const fileName = `${assetId}.${ext}`
       const taskWs = task.workspace_id || getTaskWorkspace(taskId)
       const subDir = workspaceAssetSubDir(isImage ? 'image' : isAudio ? 'audio' : 'video', taskWs)
@@ -1632,6 +1738,36 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         prompt: taskPayload?.prompt || '',
         parameters: JSON.stringify(redactPayload(taskPayload)),
       })
+    }
+
+    // Seed Audio 1.5: the other separated tracks and the dubbed video become extra assets of the task
+    for (const extra of this.extractExtraOutputs(statusRes, remoteUrl)) {
+      const extraId = crypto.randomUUID()
+      const isVideo = extra.kind === 'video'
+      const extraExt = isVideo ? 'mp4' : /\.wav(\?|$)/i.test(extra.url) ? 'wav' : 'mp3'
+      const extraMime = isVideo ? 'video/mp4' : extraExt === 'wav' ? 'audio/wav' : 'audio/mpeg'
+      const taskWs = task.workspace_id || getTaskWorkspace(taskId)
+      const extraDir = workspaceAssetSubDir(extra.kind, taskWs)
+      let extraPath: string | null = null
+      let extraSize = 0
+      try {
+        const buffer = await this.apiClient.downloadAsset(extra.url)
+        await fs.mkdir(extraDir, { recursive: true })
+        extraPath = `${extraDir}/${extraId}.${extraExt}`
+        await fs.writeFile(extraPath, buffer)
+        extraSize = buffer.length
+      } catch (err: any) {
+        logRun(raw, taskId, 'download-error', `Extra output download failed: ${err.message}`, null, 'error')
+      }
+      raw.prepare(
+        `INSERT INTO assets (id, type, file_path, local_path, file_name, mime_type, model_used, provider, prompt, parameters, file_size, credits_used, task_id, workspace_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        extraId, extra.kind, extra.url, extraPath, extraPath ? `${extraId}.${extraExt}` : `remote-${extraId}`, extraMime,
+        taskPayload?.model || '', 'apimart', taskPayload?.prompt || '',
+        JSON.stringify({ ...redactPayload(taskPayload), ...(extra.stem ? { stem: extra.stem, stemDescription: extra.description || '' } : {}) }),
+        extraSize, 0, taskId, taskWs, Date.now(), Date.now()
+      )
     }
 
     raw.prepare(

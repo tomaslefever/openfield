@@ -1,11 +1,12 @@
 import type { ModelPricing } from './models'
 
-export type ComparisonKind = 'video' | 'image'
+export type ComparisonKind = 'video' | 'image' | 'audio'
 
 export interface PriceComparison {
   id: string
   name: string
-  /** video: priced per second (VIDEO_MODELS, matched by t2vId); image: per image (IMAGE_MODELS, by t2iId) */
+  /** video: priced per second (VIDEO_MODELS, matched by t2vId); image: per image (IMAGE_MODELS, by t2iId);
+   *  audio: per second of output, shown per minute (AUDIO_MODELS with unit 's', by t2aId) */
   kind: ComparisonKind
   modelIds: string[]
   /** Resolution columns, lowercase */
@@ -155,6 +156,20 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     resolutions: ['1k', '2k', '4k'],
   },
   {
+    id: 'flux-3.1',
+    name: 'FLUX 3.1',
+    kind: 'image',
+    modelIds: ['blackforestlabs/flux-3.1/text-to-image', 'black-forest-labs/flux-3.1-image'],
+    resolutions: ['1k', '2k', '4k'],
+  },
+  {
+    id: 'flux-3.1-fast',
+    name: 'FLUX 3.1 Fast',
+    kind: 'image',
+    modelIds: ['blackforestlabs/flux-3.1/fast/text-to-image', 'replicate/black-forest-labs/flux-3.1-image-fast'],
+    resolutions: ['1k', '2k', '4k'],
+  },
+  {
     id: 'flux-3-klein',
     name: 'FLUX 3 Klein',
     kind: 'image',
@@ -190,6 +205,13 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     resolutions: ['1k', '2k', '4k'],
   },
   {
+    id: 'nano-banana-3',
+    name: 'Nano Banana 3',
+    kind: 'image',
+    modelIds: ['nano-banana-3', 'google/nano-banana-3', 'replicate/google/nano-banana-3'],
+    resolutions: ['1k', '2k', '4k', '8k'],
+  },
+  {
     id: 'nano-banana-pro',
     name: 'Nano Banana Pro',
     kind: 'image',
@@ -217,11 +239,25 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     modelIds: ['qwen-image-3', 'alibaba/qwen-image-3/text-to-image', 'apimart/qwen-image-3.0'],
     resolutions: ['1k', '2k'],
   },
+
+  // ─── Audio (per minute of output) ─────────────────────────────────────
+  {
+    id: 'seed-audio-1.5',
+    name: 'Seed Audio 1.5',
+    kind: 'audio',
+    modelIds: [
+      'bytedance/seed-audio-1-5-text-to-audio',
+      'bytedance/seed-audio-1.5/text-to-audio',
+      'apimart/seed-audio-1.5',
+      'dola-seed-audio-1-5-261128',
+    ],
+    resolutions: ['std'],
+  },
 ]
 
 /** The id a comparison matches a model by */
 export function comparisonModelId(model: ModelPricing, kind: ComparisonKind): string | undefined {
-  return kind === 'video' ? model.t2vId : model.t2iId
+  return kind === 'video' ? model.t2vId : kind === 'audio' ? model.t2aId : model.t2iId
 }
 
 /** The comparison a model belongs to, if any */

@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import {
   Mic, Play, Pause, Loader, X, AlertCircle, Check, Sparkles,
   ChevronDown, RefreshCw, Search, Star, RotateCcw,
-  Upload, Library, AudioLines, SlidersHorizontal, Type, Wand2,
+  Upload, Library, AudioLines, SlidersHorizontal, Type, Wand2, Plus,
 } from 'lucide-react'
 import { RecorderModal } from './RecorderModal'
 import { AudioLibraryPicker } from './AudioLibraryPicker'
@@ -24,16 +24,12 @@ import { ProviderLogo } from '../icons/ProviderLogos'
 import { useProvidersStore } from '../../stores/providers-store'
 import { AUDIO_MODELS } from '../../lib/models'
 import { getAudioProvider } from '../../lib/audio'
+import { CHIP, POPUP, POPUP_TITLE } from './voice-ui'
 
 const ANY = '__any__'
 
 interface VoiceFilters { search: string; language: string; accent: string; gender: string }
 const NO_VOICE_FILTERS: VoiceFilters = { search: '', language: '', accent: '', gender: '' }
-
-// Same chip / popup language as the Playground PromptComposer
-const CHIP = 'flex items-center gap-1.5 h-7 px-2.5 py-1 bg-surface-900/90 hover:bg-surface-800/90 border border-surface-700/80 hover:border-surface-600 rounded-lg text-[11px] font-medium text-surface-200 transition-all shadow-sm data-[state=open]:bg-surface-800 data-[state=open]:border-surface-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-surface-900/90 disabled:hover:border-surface-700/80'
-const POPUP = 'astryx-selector-popup popover-surface rounded-2xl p-1 text-surface-200'
-const POPUP_TITLE = 'px-2.5 pt-1.5 pb-1 eyebrow'
 
 // Voice names are not stored on the asset, so remember the ones we generate
 // with: the history can then label voices that are not in the loaded page.
@@ -169,7 +165,13 @@ const ALL_ENGINES: Engine[] = [
   { id: 'fal', name: 'fal.ai', provider: 'fal.ai', local: false, keyName: 'falApiKey' },
   { id: 'replicate', name: 'Replicate', provider: 'Replicate', local: false, keyName: 'replicateApiKey' },
   { id: 'machgen', name: 'MachGen', provider: 'MachGen', local: false, keyName: 'machgenApiKey' },
+  { id: 'apimart', name: 'APIMart', provider: 'APIMart', local: false, keyName: 'apimartApiKey' },
+  { id: 'byteplusark', name: 'BytePlus ModelArk', provider: 'BytePlus', local: false, keyName: 'byteplusArkApiKey' },
 ]
+
+/** Seed Audio 1.5: up to 6 reference audios of 2–30 s (voices to clone or sounds to follow) */
+const SEED_AUDIO_MAX_REFS = 6
+type SeedAudioRef = { base64: string; mime: string; fileName: string; duration?: number }
 
 export function VoiceGenView({
   onGenerate, voiceAssets, hasMore, loadingMore: historyLoadingMore, loadMore, sentinelRef,
@@ -216,6 +218,11 @@ export function VoiceGenView({
   const [vcDecoding, setVcDecoding] = useState(false)
   const [vcTrim, setVcTrim] = useState<{ start: number; end: number } | null>(null)
   const [showAudioPicker, setShowAudioPicker] = useState(false)
+  const [seedRefs, setSeedRefs] = useState<SeedAudioRef[]>([])
+  const [seedRefsOpen, setSeedRefsOpen] = useState(false)
+  const [showSeedRefPicker, setShowSeedRefPicker] = useState(false)
+  const [seedRefError, setSeedRefError] = useState('')
+  const [seedFormat, setSeedFormat] = useState<'mp3' | 'wav'>('mp3')
   const [showRecorder, setShowRecorder] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const vcAudioRef = useRef<HTMLAudioElement | null>(null)
@@ -556,6 +563,11 @@ export function VoiceGenView({
   const charCount = text.length
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0
   const estSeconds = wordCount ? (wordCount / 2.5) / (speed || 1) : 0
+  // Models billed per second of output (Seed Audio 1.5) show an estimated cost
+  const currentModel = providerModels.find(m => (m.t2aId || m.name) === ttsModel)
+  const isSeedAudio = selectedEngine !== 'elevenlabs' && /seed-audio/.test(ttsModel)
+  const perSecond = currentModel?.unit === 's' ? currentModel.prices[0]?.cost || 0 : 0
+  const estCost = perSecond * estSeconds
 
   const blocker: string | null = isGenerating ? null
     : needsVoice && !elevenlabsConfigured && !elevenlabsLoading ? 'Configurá ElevenLabs en Providers'
@@ -607,6 +619,11 @@ export function VoiceGenView({
       if (selectedVoice) {
         params.voiceId = selectedVoice
         params.voice = selectedVoice
+      }
+      if (isSeedAudio) {
+        params.seedAudioTask = 'generate'
+        params.outputFormat = seedFormat
+        if (seedRefs.length) params.audioRefs = seedRefs.map(r => ({ base64: r.base64, mime: r.mime, name: r.fileName, ...(r.duration ? { duration: r.duration } : {}) }))
       }
     }
 
@@ -1018,7 +1035,9 @@ export function VoiceGenView({
                               key={id}
                               icon={<ProviderLogo provider={selectedEngine} size={15} />}
                               label={m.name}
-                              description={(PRESET_VOICES_BY_MODEL[id]?.length ? `${PRESET_VOICES_BY_MODEL[id].length} voces` : 'Voz nativa')}
+                              description={m.unit === 's'
+                                ? `$${(m.prices[0].cost * 60).toFixed(3)}/min · voz, efectos y ambiente`
+                                : (PRESET_VOICES_BY_MODEL[id]?.length ? `${PRESET_VOICES_BY_MODEL[id].length} voces` : 'Voz nativa')}
                               size="sm"
                               selected={ttsModel === id}
                               onClick={() => { setTtsModel(id); setSelectedVoice(''); setModelOpen(false) }}
@@ -1116,6 +1135,41 @@ export function VoiceGenView({
                     <div className="p-1">{voicePickerBody()}</div>
                   </PopoverContent>
                 </Popover>
+              ) : isSeedAudio ? (
+                <Popover open={seedRefsOpen} onOpenChange={setSeedRefsOpen}>
+                  <PopoverTrigger asChild>
+                    <button className={CHIP} title="Audios de referencia: voces a clonar o sonidos a seguir">
+                      <AudioLines size={12} className={seedRefs.length ? 'text-accent-300' : 'text-surface-400'} />
+                      <span>{seedRefs.length ? `${seedRefs.length} referencia${seedRefs.length > 1 ? 's' : ''}` : 'Sin referencias'}</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent side="top" align="start" sideOffset={6} className={`${POPUP} w-72 p-3`}>
+                    <p className="eyebrow mb-2">Audios de referencia</p>
+                    <p className="text-[11px] text-surface-400 mb-2">
+                      Hasta {SEED_AUDIO_MAX_REFS} audios de 2 a 30 s. Nómbralos en el prompt como «Audio 1», «Audio 2»… para asignar cada voz.
+                    </p>
+                    <div className="space-y-1">
+                      {seedRefs.map((r, i) => (
+                        <div key={`${r.fileName}-${i}`} className="flex items-center gap-2 rounded-lg bg-surface-900/80 px-2 py-1">
+                          <span className="text-[10px] font-mono text-surface-500">Audio {i + 1}</span>
+                          <span className="flex-1 truncate text-[11px] text-surface-200">{r.fileName}</span>
+                          {r.duration ? <span className="text-[10px] text-surface-500 tabular-nums">{formatTime(r.duration)}</span> : null}
+                          <button onClick={() => setSeedRefs(list => list.filter((_, n) => n !== i))} className="text-surface-500 hover:text-surface-200" title="Quitar">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    {seedRefError && <p className="mt-2 text-[11px] text-red-400">{seedRefError}</p>}
+                    <button
+                      onClick={() => { setSeedRefError(''); setSeedRefsOpen(false); setShowSeedRefPicker(true) }}
+                      disabled={seedRefs.length >= SEED_AUDIO_MAX_REFS}
+                      className={`${CHIP} mt-2 w-full justify-center`}
+                    >
+                      <Plus size={12} /> Agregar desde la biblioteca
+                    </button>
+                  </PopoverContent>
+                </Popover>
               ) : (
                 <span className={`${CHIP} pointer-events-none text-surface-400`} title="Este modelo sintetiza con su voz nativa">
                   <Wand2 size={12} /> Voz nativa
@@ -1143,6 +1197,25 @@ export function VoiceGenView({
                         step={0.1}
                         fmt={(v) => `${v.toFixed(1)}x`}
                       />
+                      {isSeedAudio && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-surface-400">Formato</span>
+                          <div className="flex gap-1">
+                            {(['mp3', 'wav'] as const).map(f => (
+                              <button
+                                key={f}
+                                onClick={() => setSeedFormat(f)}
+                                className={`h-6 px-2 rounded-md text-[10px] font-mono uppercase border transition-colors ${seedFormat === f ? 'border-accent-500/50 bg-accent-500/15 text-accent-300' : 'border-surface-700 text-surface-400 hover:text-surface-200'}`}
+                              >
+                                {f}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {isSeedAudio && selectedEngine === 'kie' && (
+                        <p className="text-[10px] text-surface-500">KIE no expone velocidad para Seed Audio 1.5: indícala en el prompt.</p>
+                      )}
                       {selectedEngine === 'elevenlabs' && (
                         <>
                           <SliderSetting label="Estabilidad" value={stability} onChange={setStability} min={0} max={1} step={0.05} />
@@ -1176,6 +1249,7 @@ export function VoiceGenView({
                 {!isVcMode && (
                   <span>
                     {charCount.toLocaleString()} car.{estSeconds > 0 && <> · ≈{formatTime(estSeconds)}</>}
+                    {estCost > 0 && <span title={`$${(perSecond * 60).toFixed(3)} por minuto de audio generado; estimación según el largo del texto`}> · ≈${estCost.toFixed(3)}</span>}
                   </span>
                 )}
               </span>
@@ -1234,6 +1308,21 @@ export function VoiceGenView({
           onSelect={(audio) => {
             setVcAudio(audio)
             setShowAudioPicker(false)
+          }}
+        />
+      )}
+
+      {showSeedRefPicker && (
+        <AudioLibraryPicker
+          onClose={() => { setShowSeedRefPicker(false); setSeedRefsOpen(true) }}
+          onSelect={(audio) => {
+            setShowSeedRefPicker(false)
+            setSeedRefsOpen(true)
+            if (audio.duration && (audio.duration < 2 || audio.duration > 30)) {
+              setSeedRefError('Cada audio de referencia debe durar entre 2 y 30 segundos.')
+              return
+            }
+            setSeedRefs(list => list.length >= SEED_AUDIO_MAX_REFS ? list : [...list, audio])
           }}
         />
       )}

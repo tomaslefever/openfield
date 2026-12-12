@@ -11,6 +11,18 @@ import { persistMediaToAssets, hydratePayloadMedia } from './media-persist'
 import * as path from 'path'
 import { registerRecoverableProvider, readApiKey, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 
+/** Track types of a Seed Audio 1.5 separation result (resultObject.layers_data), or [] for anything else */
+function seedAudioStemTypes(resultJson: any): string[] {
+  try {
+    const parsed = typeof resultJson === 'string' ? JSON.parse(resultJson) : resultJson
+    const layers = parsed?.resultObject?.layers_data
+    if (!Array.isArray(layers)) return []
+    return layers.map((l: any) => (typeof l === 'string' ? l : String(l?.type || '')))
+  } catch {
+    return []
+  }
+}
+
 export function extractUrls(resultJson: any): string[] {
   if (!resultJson) return []
   try {
@@ -350,6 +362,9 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
     // Music models (Suno) return several variations: the first fills the placeholder, the rest become extra assets
     const extraAudioUrls = type === 'audio' ? resultUrls.slice(1) : []
     if (extraAudioUrls.length > 0) extraParams.variation = 1
+    // Seed Audio 1.5 separation: resultObject.layers_data names each track (speaker / sfx / bgm), in resultUrls order
+    const stemTypes = seedAudioStemTypes(result.resultJson)
+    if (stemTypes[0]) extraParams.stem = stemTypes[0]
 
     const IMAGE_FORMAT_MIMES: Record<string, string> = { jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' }
     const imageMime = IMAGE_FORMAT_MIMES[String(taskPayload?.outputFormat || '').toLowerCase()] || 'image/png'
@@ -469,7 +484,7 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
         const extraId = crypto.randomUUID()
         const ext = audioExtOf(url)
         const fileName = `${extraId}${ext}`
-        const params = buildStoredParams(taskPayload, raw, task.taskId, { ...extraParams, variation: i + 2 })
+        const params = buildStoredParams(taskPayload, raw, task.taskId, { ...extraParams, variation: i + 2, ...(stemTypes[i + 1] ? { stem: stemTypes[i + 1] } : {}) })
         let localPath: string | null = null
         let fileSize = 0
         try {

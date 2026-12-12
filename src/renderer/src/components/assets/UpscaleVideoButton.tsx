@@ -16,6 +16,7 @@ const GROK_UPSCALE: ModelPricing = {
 function upscaleModels(sourceModel: string): ModelPricing[] {
   const models = VIDEO_MODELS.filter(m =>
     m.t2vId === 'philz1337x/crystal-video-upscaler' ||
+    m.t2vId === 'kandinsky/video-sr/v2' ||
     (m.t2vId?.endsWith('/upscale') && m.durationFromInputVideo))
   return sourceModel.startsWith('grok-imagine') ? [GROK_UPSCALE, ...models] : models
 }
@@ -48,7 +49,8 @@ function estimate(model: ModelPricing, secs: number) {
 
 /**
  * Quick upscale of a finished video from the asset modal: a dropdown with every video upscaler
- * (Topaz on MachGen, Crystal on Replicate, Grok Upscale on KIE for Grok videos) and its provider.
+ * (Topaz on MachGen, Crystal on Replicate, Kandinsky Video SR on fal, Grok Upscale on KIE for Grok
+ * videos) and its provider.
  * Picking one asks for an inline confirmation; confirming queues a new task with this video as the
  * source (the result lands as a new asset).
  */
@@ -107,6 +109,8 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
         }
         if (provider === 'machgen') await api?.machgen.generate(payload)
         else if (provider === 'replicate') await api?.replicate.generate(payload)
+        // fal: the queue loads the source video from the asset
+        else if (provider === 'fal') await api?.fal.generate(payload)
         else throw new Error(`Proveedor no soportado: ${provider}`)
       }
       setConfirming(null)

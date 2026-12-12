@@ -22,6 +22,16 @@ interface VoiceHistorySidebarProps {
   onRecreate: (asset: any) => void
   isGenerating?: boolean
   statusMessage?: string
+  /** Header label of the list (default "Historial") */
+  title?: string
+  /** Shown under the header of the list, e.g. filter chips */
+  filters?: React.ReactNode
+  /** Message of the empty list */
+  emptyText?: string
+  /** Label of the action that sends a generation back to the composer */
+  recreateLabel?: string
+  /** Seed of the voice avatar (default: the voice id stored on the asset) */
+  avatarSeed?: (asset: any) => string
 }
 
 const assetSrc = (asset: any) => srcUrl(asset?.localPath || asset?.filePath)
@@ -154,7 +164,9 @@ const ICON_BTN = 'w-8 h-8 rounded-full flex items-center justify-center text-sur
 
 export function VoiceHistorySidebar({
   assets, hasMore, loadingMore, loadMore, sentinelRef, resolveVoiceName, resolveModelLabel, onRecreate, isGenerating, statusMessage,
+  title = 'Historial', filters, emptyText, recreateLabel = 'Reutilizar ajustes', avatarSeed,
 }: VoiceHistorySidebarProps) {
+  const seedOf = (asset: any) => avatarSeed?.(asset) || voiceIdOf(asset)
   const [open, setOpen] = useState(true)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<any>(null)
@@ -373,12 +385,13 @@ export function VoiceHistorySidebar({
       <div className={`flex-1 flex-col min-h-0 ${detail ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-2 h-12 px-3 border-b border-surface-800 flex-shrink-0">
           <History size={14} className="text-surface-500" />
-          <span className="text-xs font-semibold text-surface-200">Historial</span>
+          <span className="text-xs font-semibold text-surface-200">{title}</span>
           <span className="text-[10px] text-surface-500 font-mono">{assets.length}{hasMore ? '+' : ''}</span>
           <button onClick={() => setOpen(false)} title="Ocultar historial" className={`${ICON_BTN} ml-auto`}>
             <PanelRightClose size={15} />
           </button>
         </div>
+        {filters && <div className="px-3 py-2 border-b border-surface-800 flex-shrink-0">{filters}</div>}
 
         <div className="flex-1 overflow-y-auto min-h-0 px-2 py-2">
           {isGenerating && (
@@ -396,7 +409,7 @@ export function VoiceHistorySidebar({
           {assets.length === 0 && !isGenerating ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 px-6 text-center text-surface-600">
               <ListMusic size={26} className="opacity-50" />
-              <p className="text-[11px] leading-relaxed">Tus generaciones de voz aparecerán aquí, listas para reproducir como una playlist.</p>
+              <p className="text-[11px] leading-relaxed">{emptyText || 'Tus generaciones de voz aparecerán aquí, listas para reproducir como una playlist.'}</p>
             </div>
           ) : (
             groups.map((g) => (
@@ -434,7 +447,7 @@ export function VoiceHistorySidebar({
                             {asset.prompt || '—'}
                           </p>
                           <div className="flex items-center gap-1.5 mt-1 min-w-0">
-                            <VoiceAvatar seed={voiceIdOf(asset)} name={voiceLabel(asset)} size={12} />
+                            <VoiceAvatar seed={seedOf(asset)} name={voiceLabel(asset)} size={12} />
                             <span className="text-[10px] text-surface-500 truncate">{voiceLabel(asset)}</span>
                             {provider && <ProviderLogo provider={provider} size={10} />}
                             {asset.createdAt && <span className="text-[10px] text-surface-600 ml-auto flex-shrink-0">{timeLabel(asset.createdAt)}</span>}
@@ -487,7 +500,7 @@ export function VoiceHistorySidebar({
           <div className="flex-1 flex flex-col min-h-0 animate-in fade-in slide-in-from-right-2 duration-200">
             <div className="flex items-center gap-1 h-12 px-2 border-b border-surface-800 flex-shrink-0">
               <button onClick={() => setDetailId(null)} className="flex items-center gap-1 h-8 pl-1.5 pr-2.5 rounded-pill text-xs text-surface-400 hover:text-surface-100 hover:bg-surface-800/80 transition-colors">
-                <ChevronLeft size={15} /> Historial
+                <ChevronLeft size={15} /> {title}
               </button>
               <span className="ml-auto text-[10px] font-mono text-surface-500 px-1">
                 {index >= 0 ? `${index + 1} / ${assets.length}${hasMore ? '+' : ''}` : '—'}
@@ -501,7 +514,7 @@ export function VoiceHistorySidebar({
               {/* Now playing */}
               <div className="px-4 pt-5 pb-4">
                 <div className="flex items-center gap-3">
-                  <VoiceAvatar seed={voiceIdOf(detail)} name={name} size={44} className={playingThis ? 'shadow-lg shadow-accent-500/20' : ''} />
+                  <VoiceAvatar seed={seedOf(detail)} name={name} size={44} className={playingThis ? 'shadow-lg shadow-accent-500/20' : ''} />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-surface-100 truncate">{name}</p>
                     <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
@@ -603,7 +616,7 @@ export function VoiceHistorySidebar({
                     onClick={() => onRecreate(detail)}
                     className="flex-1 h-8 rounded-pill bg-surface-800 hover:bg-surface-700 text-surface-200 text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <RotateCcw size={12} /> Reutilizar ajustes
+                    <RotateCcw size={12} /> {recreateLabel}
                   </button>
                   <button onClick={() => handleSaveAs(detail)} title="Guardar como…" className={`${ICON_BTN} bg-surface-800/60`}>
                     {savingId === detail.id ? <Loader size={13} className="animate-spin" /> : <Download size={13} />}

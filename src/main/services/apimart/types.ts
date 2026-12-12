@@ -141,6 +141,7 @@ export type ApimartRequestBuilder =
   | 'gemini-omni'
   // Audio
   | 'flowmusic'
+  | 'seed-audio'
 
 export interface ApimartModelDef {
   id: string
@@ -186,6 +187,21 @@ export interface ApimartMusicRequest {
   bpm?: string
   length?: number
   seed?: string
+  [key: string]: any
+}
+
+/** Seed Audio 1.5: POST /v1/audios/generations (docs.apimart.ai/en/api-reference/audios/seed-audio-1-5/generation) */
+export interface ApimartAudioRequest {
+  model: string
+  task_type?: 'generate' | 'separate' | 'dubbing'
+  prompt?: string
+  audio_urls?: string[]
+  image_urls?: string[]
+  video_urls?: string[]
+  output_format?: string
+  audio_config?: { sample_rate?: number; speech_rate?: number; loudness_rate?: number; pitch_rate?: number }
+  include?: string[]
+  dubbing_config?: { target_language: string; glossaries?: { source: string; target: string }[]; dialogue_enhancement?: string }
   [key: string]: any
 }
 
