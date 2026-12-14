@@ -13,7 +13,7 @@ import { type McpTool, ToolInputError, ToolContent, READ_ONLY, str, num, optStr 
  * vocabulary onto Openfield's models and tools.
  */
 
-export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator'] as const
+export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator', 'storyboard'] as const
 export type SkillId = (typeof SKILL_IDS)[number]
 
 const SKILL_TITLES: Record<SkillId, string> = {
@@ -21,6 +21,7 @@ const SKILL_TITLES: Record<SkillId, string> = {
   'seedance-2-5-prompt-writer': 'Seedance 2.5 Prompt Writer',
   'ugc-reel-creator': 'UGC Reel Creator',
   'avatar-creator': 'Avatar Creator',
+  storyboard: 'Storyboard',
 }
 
 const IDEA_BANK_HEADING = 'Idea bank'
@@ -71,6 +72,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '- @tags: with generate, references are passed as reference_asset_ids in load order, so name them @image1 @image2 … in that order unless the user named them.',
     '- Before writing, also check the prompt library (search_prompt_library with model "seedance") for a matching template and adapt it inside this block structure.',
     '- Preferred: the first frame is attached as a reference (reference mode) rather than pinned as the start frame: list it in ACTIVE REFERENCES as the composition of the opening frame ("@image1: the first frame, match its framing, positions and light") next to the character sheets and location. Pinning it as the start frame (I2V) stays allowed when the user asks or the shot must open on that exact frame.',
+    '- OFFER DRAFT MODE FIRST: before generating any Seedance 2.5 clip at 1080p, ask the user whether they want it as a draft first, and explain why in one or two sentences: a draft is a 480p sample billed at the 480p rate, and its 1080p final is not a new generation but the same clip rendered at full resolution (same prompt, references, seed, motion and audio), so the take they approve in draft is the take they get in 1080p. They only pay 1080p for the takes they keep. If they say yes, call generate with extra_params {"draft": true} (MachGen, APIMart and KIE; Fal and Higgsfield have no draft mode). The final is made from the draft itself with the "Final 1080p" button on the draft asset in Openfield (MachGen and APIMart, which also offers 4K; on KIE, the "Seedance 2.5 Final" model), not by generating again with the same prompt, which would give a different clip. Each draft gets one final, and the provider only keeps a draft for a few days (MachGen and KIE 7, APIMart 3): tell the user to make the finals of the chosen takes within that window. If they prefer to go straight to 1080p, do that without insisting.',
     '',
     CHARACTER_VIDEO_RULES,
   ].join('\n'),
@@ -88,6 +90,18 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '',
     '- This skill is written for Openfield. Tools: import_asset, update_assets, seed_audio_generate (voice cleaning: mode stem_separation), audio_transcribe, cloned_voice_engines / cloned_voice_generate, generate (images, talking takes with an audio reference), wait_for_tasks, recreate_generation, timeline_* (captions, ducking, layouts). Call search_prompt_library before the first generate.',
     '- Prices in the skill are from December 2026: confirm them with get_service_models before quoting. Write long Seedance prompts with get_skill("seedance-2-5-prompt-writer").',
+    '',
+    CHARACTER_VIDEO_RULES,
+  ].join('\n'),
+  storyboard: [
+    '## Openfield notes (read first)',
+    '',
+    '- This skill is written for Openfield and owns the creative direction of a storyboard: thread, motifs, look, shot list and frames. It comes in two parts: the method every style shares, and one style (get_skill with style: "cinematic", …) that adds the look, the lens and shot language, how things move and the prompt-library entries to open. Agree on the style with the user first; with no style, get_skill returns the method and the list of styles.',
+    '- Tools: search_prompt_library / get_library_prompt, generate, wait_for_tasks (preview: true to let the user choose), recreate_generation, update_assets (tags), create_storyboard / create_scenes / generate_scene_image (optional board inside Openfield), timeline_* (animatic).',
+    '- Models by level (the skill\'s TWO LEVELS): a QUICK storyboard is made with "Nano-Banana-2.1" (provider "machgen"), 1K, one generation per shot or one board image per scene: fast and cheap, for discussing the idea. An ADVANCED storyboard is made with the newest Seedream available, today "Seedream 5.5 (APIMart)" (model id "seedream-5-5", provider "apimart", 1K / 1.5K / 2K, up to 10 reference images per frame): compose at 1K, then redo the approved frames at 2K, which is the version used as a video reference. Check get_service_models for a newer Seedream before starting and use it if there is one; if the user asks for another model, use theirs. Before writing prompts, search_prompt_library with the model you will use (model "seedream" brings its own templates, e.g. "of:img-seedream-series" for a consistent sequence).',
+    '- Character sheets keep the layout and model of the rules below at both levels. Tag every reference with update_assets ("<name>,character-sheet", "<name>,location", "look-pilot", "frame,<scene>.<shot>"), and tag quick frames "storyboard-quick" so they are not mistaken for video references.',
+    '- Video: confirm the model with costs first, attach the approved frame as a reference next to the sheets and location, and offer draft mode on Seedance 2.5 before any 1080p take. Every Seedance prompt is written with get_skill("seedance-2-5-prompt-writer").',
+    '- Where the documents live: when a production panel is connected (Kanvid MCP: leer_guia, guardar_documento), the shot list and the storyboard are saved there in ITS format: read leer_guia("lista-de-planos") for the file layout, names and approval step, and export each approved frame so it can be attached to the production card. Without a panel, keep the shot list as a Markdown file in the project folder.',
     '',
     CHARACTER_VIDEO_RULES,
   ].join('\n'),
@@ -146,11 +160,47 @@ export function loadSkill(id: SkillId): Skill {
   const hit = cache.get(id)
   if (hit) return hit
   const dir = skillsDir()
-  const file = dir ? path.join(dir, `${id}.md`) : ''
-  if (!file || !fs.existsSync(file)) throw new Error(`Skill '${id}' is missing from resources/skills`)
+  // A skill is one file, or a folder holding its shared method (_base.md) and one file per style
+  const file = dir ? [path.join(dir, `${id}.md`), path.join(dir, id, '_base.md')].find((f) => fs.existsSync(f)) || '' : ''
+  if (!file) throw new Error(`Skill '${id}' is missing from resources/skills`)
   const skill = parseSkill(id, fs.readFileSync(file, 'utf8'))
   cache.set(id, skill)
   return skill
+}
+
+interface SkillStyle {
+  id: string
+  title: string
+  description: string
+  body: string
+  sections: Skill['sections']
+}
+
+/** Styles of a skill kept as a folder: every .md in resources/skills/<id>/ except _base.md. Adding a file adds a style */
+export function skillStyles(id: SkillId): SkillStyle[] {
+  const dir = skillsDir()
+  const folder = dir ? path.join(dir, id) : ''
+  if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return []
+  return fs.readdirSync(folder)
+    .filter((f) => f.endsWith('.md') && !f.startsWith('_'))
+    .sort()
+    .map((f) => {
+      const raw = fs.readFileSync(path.join(folder, f), 'utf8').replace(/\r\n/g, '\n')
+      const parsed = parseSkill(id, raw)
+      const title = raw.match(/^---\n[\s\S]*?^title:\s*(.+)$[\s\S]*?\n---\n/m)?.[1].trim()
+      const styleId = f.slice(0, -3).toLowerCase()
+      return { id: styleId, title: title || styleId, description: parsed.description, body: parsed.body, sections: parsed.sections }
+    })
+}
+
+function skillStyle(id: SkillId, v: any): SkillStyle | null {
+  const wanted = str(v).trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (!wanted) return null
+  const styles = skillStyles(id)
+  if (!styles.length) throw new ToolInputError(`Skill '${id}' has no styles`)
+  const found = styles.find((s) => s.id === wanted)
+  if (!found) throw new ToolInputError(`Unknown style '${v}' for ${id}. Available: ${styles.map((s) => s.id).join(', ')}`)
+  return found
 }
 
 function skillId(v: any): SkillId {
@@ -162,9 +212,26 @@ function skillId(v: any): SkillId {
 }
 
 /** The text an agent works from: Openfield notes, then the skill (the screenwriter without its idea bank) */
-export function skillText(id: SkillId, opts: { section?: string; includeIdeaBank?: boolean } = {}): string {
+export function skillText(id: SkillId, opts: { section?: string; includeIdeaBank?: boolean; style?: string } = {}): string {
   const skill = loadSkill(id)
-  const header = `# ${skill.title} (Openfield skill)\n\n${OPENFIELD_NOTES[id]}`
+  const styles = skillStyles(id)
+  const style = skillStyle(id, opts.style)
+  const header = `# ${skill.title}${style ? ` · ${style.title}` : ''} (Openfield skill)\n\n${OPENFIELD_NOTES[id]}`
+  if (styles.length) {
+    if (opts.section) {
+      const q = opts.section.toLowerCase()
+      const found = [...skill.sections, ...(style?.sections || [])].filter((s) => s.heading.toLowerCase().includes(q))
+      if (!found.length) {
+        throw new ToolInputError(`No section matching '${opts.section}' in ${id}. Sections: ${[...skill.sections, ...(style?.sections || [])].map((s) => s.heading).join(' | ')}`)
+      }
+      return `${header}\n\n${found.map((s) => s.text).join('\n\n')}`
+    }
+    const tail = style
+      ? style.body
+      : '## Styles\n\nNo style was requested. Ask the user which one they want, then call get_skill again with `style`:\n\n' +
+        styles.map((s) => `- **${s.id}** (${s.title}): ${s.description}`).join('\n')
+    return `${header}\n\n${skill.body}\n\n---\n\n${tail}`
+  }
   if (opts.section) {
     const q = opts.section.toLowerCase()
     const found = skill.sections.filter((s) => s.heading.toLowerCase().includes(q))
@@ -231,13 +298,14 @@ export function getSkillTools(): McpTool[] {
       name: 'get_skill',
       title: 'Get writing skill',
       description:
-        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs). ' +
-        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video and the avatar creator before any avatar, talking head or lip-sync piece. section returns only the sections whose heading contains that text.',
+        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs) and "storyboard" (an approved script becomes a directed piece: narrative thread, visual motifs, look and fidelity blocks, shot list with size, camera, generation mode, risk and plan B, transitions, reference plan, look pilot frame, frame batches, animatic, at two levels: quick boards with Nano-Banana 2.1 and advanced ones with the newest Seedream; pass `style` for the look, e.g. "cinematic" with its lens and camera emulation). ' +
+        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video the avatar creator before any avatar, talking head or lip-sync piece, and the storyboard skill, with the style the user wants, before turning a script into a shot list, storyboard frames or keyframes. section returns only the sections whose heading contains that text.',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string', enum: [...SKILL_IDS] },
           section: { type: 'string', description: 'e.g. "Step 6", "Output template", "OPTICS", "CHECKLIST"' },
+          style: { type: 'string', description: 'Only for "storyboard": the look to direct in, e.g. "cinematic". Omit it to get the shared method plus the list of available styles.' },
         },
         required: ['name'],
         additionalProperties: false,
@@ -245,7 +313,7 @@ export function getSkillTools(): McpTool[] {
       annotations: READ_ONLY,
       handler: async (args) => {
         const id = skillId(args.name)
-        return new ToolContent([{ type: 'text', text: skillText(id, { section: optStr(args.section) }) }])
+        return new ToolContent([{ type: 'text', text: skillText(id, { section: optStr(args.section), style: optStr(args.style) }) }])
       },
     },
     {
@@ -281,20 +349,29 @@ export function getSkillTools(): McpTool[] {
 // ─── Resources and MCP prompts ───────────────────────────────
 
 export function skillResources() {
-  return SKILL_IDS.map((id) => ({
-    uri: `skill://${id}`,
-    name: id,
-    title: `${SKILL_TITLES[id]} skill`,
-    description: (() => { try { return loadSkill(id).description } catch { return SKILL_TITLES[id] } })(),
-    mimeType: 'text/markdown',
-  }))
+  return SKILL_IDS.flatMap((id) => [
+    {
+      uri: `skill://${id}`,
+      name: id,
+      title: `${SKILL_TITLES[id]} skill`,
+      description: (() => { try { return loadSkill(id).description } catch { return SKILL_TITLES[id] } })(),
+      mimeType: 'text/markdown',
+    },
+    ...(() => { try { return skillStyles(id) } catch { return [] } })().map((s) => ({
+      uri: `skill://${id}/${s.id}`,
+      name: `${id}/${s.id}`,
+      title: `${SKILL_TITLES[id]} skill · ${s.title}`,
+      description: s.description,
+      mimeType: 'text/markdown',
+    })),
+  ])
 }
 
 export function readSkillResource(uri: string): string | null {
-  const m = uri.match(/^skill:\/\/([^/?#]+)$/)
+  const m = uri.match(/^skill:\/\/([^/?#]+)(?:\/([^/?#]+))?$/)
   if (!m || !(SKILL_IDS as readonly string[]).includes(m[1])) return null
   const id = m[1] as SkillId
-  return skillText(id, { includeIdeaBank: true })
+  return skillText(id, { includeIdeaBank: true, style: m[2] })
 }
 
 const PROMPTS = [
