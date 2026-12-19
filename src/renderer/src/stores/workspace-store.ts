@@ -17,6 +17,18 @@ export interface Workspace {
   updatedAt: number
   stats?: WorkspaceStats
   lastImageUrl?: string
+  /** When the latest successful generation finished (ms) */
+  lastGeneratedAt?: number
+  /** Finished image/video generations never opened in the viewer */
+  unseenCount?: number
+}
+
+/** Most recent successful generation first; workspaces without one follow by last edit. */
+export function byLastGeneration(a: Workspace, b: Workspace): number {
+  const ga = a.lastGeneratedAt || 0
+  const gb = b.lastGeneratedAt || 0
+  if (ga !== gb) return gb - ga
+  return (b.updatedAt || 0) - (a.updatedAt || 0)
 }
 
 interface WorkspaceState {
@@ -141,6 +153,41 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 }))
+
+const SEEN_EXEMPT_MODELS = new Set(['upload', 'ref', 'import'])
+
+/** A finished image/video generation that was never opened in the viewer. */
+export function isAssetUnseen(asset: any): boolean {
+  if (!asset || asset.seenAt !== null) return false // undefined: the DB has no seen_at column yet
+  if (asset.type !== 'image' && asset.type !== 'video') return false
+  if (SEEN_EXEMPT_MODELS.has(asset.modelUsed || '')) return false
+  if (asset.isArchived) return false
+  const fp = String(asset.filePath || '')
+  return !!asset.localPath || (!!fp && !fp.startsWith('__error__') && !fp.startsWith('pending-'))
+}
+
+const markingSeen = new Set<string>()
+
+/** Clears an asset's "new" mark once it is opened in the viewer. Grids update through the assets:updated broadcast. */
+export async function markAssetSeen(asset: any): Promise<void> {
+  if (!isAssetUnseen(asset) || markingSeen.has(asset.id)) return
+  markingSeen.add(asset.id)
+  try {
+    const updated = await (window as any).electronAPI?.assets?.markSeen?.(asset.id)
+    const wsId = updated?.workspaceId
+    if (wsId) {
+      useWorkspaceStore.setState((s) => ({
+        workspaces: s.workspaces.map((w) =>
+          w.id === wsId ? { ...w, unseenCount: Math.max(0, (w.unseenCount || 0) - 1) } : w,
+        ),
+      }))
+    }
+  } catch (err) {
+    console.warn('[WorkspaceStore] Could not mark asset as seen:', err)
+  } finally {
+    markingSeen.delete(asset.id)
+  }
+}
 
 export function activeWorkspaceConfig(): Record<string, any> {
   const { workspaces, activeId } = useWorkspaceStore.getState()

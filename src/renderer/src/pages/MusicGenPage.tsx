@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, memo, useMemo } from 'react'
+import { startNativeAssetDrag } from '@/lib/native-drag'
 import { Trash2, Coins, Loader, AlertCircle, X, Copy, Check, ChevronLeft, ChevronRight, RotateCcw, Cloud, FolderOpen, CheckSquare, Square, Search, Star, Mic, AudioLines, Play, Pause, Clock, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { PromptComposer, type PromptComposerHandle } from '../components/PromptComposer'
@@ -63,6 +64,7 @@ const AssetCard = memo(function AssetCard({
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 250px' }}
       draggable={!isError && !!src}
       onDragStart={(e) => {
+        if (startNativeAssetDrag(e, [asset])) return
         setIsDragging(true)
         dragStartedRef.current = true
         e.dataTransfer.setData('application/x-openfield-asset', JSON.stringify(asset))

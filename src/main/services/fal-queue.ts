@@ -10,6 +10,7 @@ import { persistMediaToAssets, hydratePayloadMedia } from './media-persist'
 import { FalApiClient, getFalModel, resolveFalModelId, type FalImageResult, type FalVideoResult, type FalAudioResult, type FalResult, type FalRequestUrls } from './fal'
 import { registerRecoverableProvider, readApiKey, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { SEED_AUDIO_LANGUAGES, SEED_AUDIO_MAX_PROMPT, SEED_AUDIO_MAX_REFERENCE_AUDIOS, normalizeSeedAudioLanguage } from './kie/seed-audio'
+import { pixverseV7Prompt } from './pixverse-v7'
 
 /** Polling URLs fal returned on submit (older tasks have none: the client derives them from the model id) */
 function falUrls(payload: any): FalRequestUrls {
@@ -129,7 +130,8 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
         if (XAI_TTS_LANGUAGES.includes(payload.voiceLanguage)) input.language = payload.voiceLanguage
         return input
       }
-      case 'fal-ai/gemini-3.1-flash-tts': {
+      case 'fal-ai/gemini-3.1-flash-tts':
+      case 'google/gemini-3.8-flash-tts': {
         const input: Record<string, any> = { prompt: text }
         const voice = GEMINI_TTS_VOICES.find(v => v.toLowerCase() === String(payload.voice || '').toLowerCase())
         if (voice) input.voice = voice
@@ -243,7 +245,9 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     const toImageUrl = (v: string | undefined, mime = 'image/png') =>
       !v ? undefined : (/^(https?:|data:)/.test(v) ? v : `data:${mime};base64,${v}`)
     const duration = Math.min(20, Math.max(5, Math.round(Number(payload.duration) || 5)))
-    const resolution = String(payload.resolution || '720p').toLowerCase() === '1080p' ? '1080p' : '720p'
+    // 720p is native; 1080p, 2K (1440p) and 4K are upscaled from it. fal spells the tiers "2K" / "4K"
+    const requested = String(payload.resolution || '720p').toLowerCase()
+    const resolution = ({ '1080p': '1080p', '2k': '2K', '1440p': '2K', '4k': '4K', '2160p': '4K' } as Record<string, string>)[requested] || '720p'
     const aspectRatio = payload.aspectRatio && payload.aspectRatio !== 'adaptive' ? payload.aspectRatio : 'auto'
 
     const input: Record<string, any> = {
@@ -254,6 +258,8 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       aspect_ratio: aspectRatio,
       generate_audio: payload.sound !== false && payload.sound !== 'off',
     }
+    // Prompt-expansion effort: fal defaults to "high"; "low" is faster
+    if (payload.reasoningLevel === 'low' || payload.reasoningLevel === 'high') input.reasoning_level = payload.reasoningLevel
 
     const images = [
       ...(payload.imageRefs || []).filter((r: any) => r?.base64 || /^https?:/.test(r?.url || ''))
@@ -319,6 +325,138 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return input
   }
 
+  /**
+   * PixVerse V7 (fal.ai/models/pixverse/v7/*): 3–60 s, 480p/720p/1080p/2k, optional audio.
+   * text-to-video; image-to-video animates one image (no last frame, no aspect ratio: it follows
+   * the image); reference-to-video takes up to 30 images, 5 videos and 5 audios, each named
+   * image1 / video1 / audio1 so the composer's @image1 tags cite them.
+   */
+  private buildPixverseV7Input(payload: any): Record<string, any> {
+    const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
+    const res = String(payload.resolution || '').toLowerCase().replace('-audio', '')
+    const input: Record<string, any> = {
+      duration: Math.min(60, Math.max(3, Math.round(Number(payload.duration) || 5))),
+      resolution: ['480p', '720p', '1080p', '2k'].includes(res) ? res : '720p',
+      generate_audio_switch: !!payload.sound && payload.sound !== 'off',
+    }
+    const prompt = pixverseV7Prompt(payload.prompt)
+    const aspect = String(payload.aspectRatio || '')
+    const ratios = ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3']
+    if (lastFrame) throw new Error('PixVerse V7 no admite último fotograma: usa un primer fotograma o referencias.')
+    if (String(payload.model).endsWith('/image-to-video')) {
+      const image = firstFrame || images[0]
+      if (!image) throw new Error('PixVerse V7 I2V necesita un primer fotograma o una imagen.')
+      input.image_url = image
+      if (prompt) input.prompt = prompt
+      return input
+    }
+    if (String(payload.model).endsWith('/reference-to-video')) {
+      const refImages = [...(firstFrame ? [firstFrame] : []), ...images]
+      if (!refImages.length && !videos.length) throw new Error('PixVerse V7 Reference necesita al menos una imagen o un video de referencia.')
+      if (refImages.length > 30) throw new Error('PixVerse V7 admite como máximo 30 imágenes de referencia.')
+      if (videos.length > 5 || audios.length > 5) throw new Error('PixVerse V7 admite como máximo 5 videos y 5 audios de referencia (30 s en total por tipo).')
+      if (!prompt) throw new Error('PixVerse V7 Reference necesita un prompt que cite las referencias (@image1, @video1, @audio1).')
+      input.prompt = prompt
+      if (refImages.length) input.image_references = refImages.map((image_url, i) => ({ image_url, ref_name: `image${i + 1}` }))
+      if (videos.length) input.video_references = videos.map((video_url, i) => ({ video_url, ref_name: `video${i + 1}` }))
+      if (audios.length) input.audio_references = audios.map((audio_url, i) => ({ audio_url, ref_name: `audio${i + 1}` }))
+      input.aspect_ratio = aspect === 'auto' || aspect === 'adaptive' ? 'auto' : ratios.includes(aspect) ? aspect : 'auto'
+      return input
+    }
+    if (!prompt) throw new Error('PixVerse V7 necesita un prompt.')
+    input.prompt = prompt
+    input.aspect_ratio = ratios.includes(aspect) ? aspect : '16:9'
+    return input
+  }
+
+  /**
+   * Muse Video 2 (Meta, fal.ai/models/meta/muse-video-2/*): 4–30 s, 720p only, audio always on
+   * (no switch, seed or negative prompt). text-to-video; image-to-video (first frame only);
+   * reference-to-video (up to 20 images and 5 audios, no videos); video-to-video edits up to 5
+   * videos; continue-video returns only the new clip after one video. References are cited as
+   * @Image1 / @Video1 / @Audio1 in the order sent.
+   */
+  private buildMuseVideo2Input(payload: any): Record<string, any> {
+    const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
+    const endpoint = String(payload.model).split('/').pop()
+    const prompt = String(payload.prompt || '').trim()
+    if (!prompt) throw new Error('Muse Video 2 necesita un prompt.')
+    if (lastFrame) throw new Error('Muse Video 2 no admite último fotograma: usa un primer fotograma o referencias.')
+    const input: Record<string, any> = {
+      prompt,
+      // Integer in fal's schema (4–30)
+      duration: Math.min(30, Math.max(4, Math.round(Number(payload.duration) || 5))),
+      resolution: '720p',
+    }
+    const aspect = String(payload.aspectRatio || '')
+    const validAspect = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].includes(aspect) ? aspect : undefined
+    // The first frame goes after the attached images so the composer's @Image tags keep their numbers
+    const addReferences = () => {
+      const refImages = [...images, ...(firstFrame ? [firstFrame] : [])]
+      if (refImages.length > 20) throw new Error('Muse Video 2 admite como máximo 20 imágenes de referencia.')
+      if (audios.length > 5) throw new Error('Muse Video 2 admite como máximo 5 audios de referencia (se usan los primeros 30 s de cada uno).')
+      if (refImages.length) input.reference_image_urls = refImages
+      if (audios.length) input.reference_audio_urls = audios
+    }
+
+    if (endpoint === 'image-to-video') {
+      const image = firstFrame || images[0]
+      if (!image) throw new Error('Muse Video 2 I2V necesita un primer fotograma o una imagen.')
+      input.image_url = image
+      // Omitted: fal uses the supported ratio closest to the image
+      if (validAspect) input.aspect_ratio = validAspect
+      return input
+    }
+    if (endpoint === 'reference-to-video') {
+      if (videos.length) throw new Error('Muse Video 2 Reference no acepta videos: usa «Muse Video 2 Edit» o «Muse Video 2 Extend».')
+      addReferences()
+      input.aspect_ratio = validAspect || '16:9'
+      return input
+    }
+    if (endpoint === 'video-to-video') {
+      if (!videos.length) throw new Error('Muse Video 2 Edit necesita al menos un video (mínimo 4 s cada uno, 30 s en total).')
+      if (videos.length > 5) throw new Error('Muse Video 2 Edit admite como máximo 5 videos (30 s en total).')
+      input.video_urls = videos
+      addReferences()
+      return input
+    }
+    if (endpoint === 'continue-video') {
+      if (!videos.length) throw new Error('Muse Video 2 Extend necesita el video a continuar (mínimo 4 s).')
+      if (videos.length > 1) throw new Error('Muse Video 2 Extend continúa un solo video.')
+      input.video_url = videos[0]
+      addReferences()
+      return input
+    }
+    input.aspect_ratio = validAspect || '16:9'
+    return input
+  }
+
+  /**
+   * Kling 4.5 Preview: 3–45 s at 1080p or 480p (Draft Mode). text-to-video; image-to-video takes
+   * a start frame, an end frame or both (cited in the prompt as @image_1 / @image_2) and has no
+   * aspect_ratio input.
+   */
+  private buildKlingV45PreviewInput(payload: any): Record<string, any> {
+    const { images, firstFrame, lastFrame } = this.collectMedia(payload)
+    const input: Record<string, any> = {
+      duration: Math.min(45, Math.max(3, Math.round(Number(payload.duration) || 10))),
+      resolution: String(payload.resolution || '').toLowerCase().startsWith('480p') ? '480p' : '1080p',
+    }
+    if (String(payload.model).endsWith('/image-to-video')) {
+      // With a first frame set, a loose image is not a second start frame: it is left out
+      const start = firstFrame || images[0]
+      if (!start && !lastFrame) throw new Error('Kling 4.5 Preview I2V necesita un primer fotograma, un último fotograma o una imagen de inicio.')
+      if (start) input.start_image_url = start
+      if (lastFrame) input.end_image_url = lastFrame
+      if (payload.prompt) input.prompt = payload.prompt
+      return input
+    }
+    input.prompt = payload.prompt || ''
+    const aspect = String(payload.aspectRatio || '')
+    input.aspect_ratio = ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].includes(aspect) ? aspect : '16:9'
+    return input
+  }
+
   /** Media of a payload as URLs or data URIs, shared by the per-model builders below */
   private collectMedia(payload: any) {
     const toUrl = (v: string | undefined, mime: string) =>
@@ -340,17 +478,19 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
   }
 
   /**
-   * Seedance 2.5 on fal (US-hosted): text-to-video; image-to-video (start + optional end frame);
-   * reference-to-video (images, videos and audio cited as @Image1 / @Video1 / @Audio1).
-   * Duration is a string enum ("4"–"30"); audio costs the same as silent video.
+   * Seedance 2.5 (US-hosted) and Seedance 2.6 on fal: text-to-video; image-to-video (start +
+   * optional end frame); reference-to-video (images, videos and audio cited as @Image1 / @Video1 /
+   * @Audio1). Duration is a string enum ("4"–"30"); audio costs the same as silent video.
+   * 2.5 takes 480p / 720p / 1080p; 2.6 takes 720p / 1080p / 4k.
    */
   private buildSeedance25Input(payload: any): Record<string, any> {
     const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
     const res = String(payload.resolution || '720p').toLowerCase()
+    const resolutions = String(payload.model).startsWith('bytedance/seedance-2.6/') ? ['720p', '1080p', '4k'] : ['480p', '720p', '1080p']
     const input: Record<string, any> = {
       prompt: payload.prompt || '',
       duration: String(Math.min(30, Math.max(4, Math.round(Number(payload.duration) || 5)))),
-      resolution: ['480p', '720p', '1080p'].includes(res) ? res : '720p',
+      resolution: resolutions.includes(res) ? res : '720p',
       generate_audio: payload.sound !== false && payload.sound !== 'off',
     }
     const aspectRatio = payload.aspectRatio && payload.aspectRatio !== 'adaptive' ? payload.aspectRatio : 'auto'
@@ -402,6 +542,46 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       if (videos.length) input.video_urls = videos
       if (audios.length) input.audio_urls = audios
     }
+    return input
+  }
+
+  /**
+   * MAGI-2 (Sand AI) on fal: always 1080p (no resolution input), 4–30 s. text-to-video;
+   * image-to-video (start frame, optional end frame); reference-to-video (up to 10 images, 5 videos
+   * and 5 audios; videos and audios 2–30 s each, 30 s combined per type).
+   */
+  private buildMagi2Input(payload: any): Record<string, any> {
+    const { images, videos, audios, firstFrame, lastFrame } = this.collectMedia(payload)
+    const prompt = String(payload.prompt || '').trim().slice(0, 15000)
+    const aspect = String(payload.aspectRatio || '')
+    const input: Record<string, any> = {
+      duration: Math.min(30, Math.max(4, Math.round(Number(payload.duration) || 5))),
+      aspect_ratio: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(aspect) ? aspect : '16:9',
+      generate_audio: payload.sound !== false && payload.sound !== 'off',
+    }
+    if (prompt) input.prompt = prompt
+    const seed = Math.round(Number(payload.seed))
+    if (payload.seed != null && payload.seed !== '' && Number.isFinite(seed) && seed >= 0 && seed <= 4294967295) input.seed = seed
+    if (String(payload.model).endsWith('/image-to-video')) {
+      const start = firstFrame || images[0]
+      if (!start) throw new Error('MAGI-2 (imagen a video) necesita un primer fotograma o una imagen.')
+      input.image_url = start
+      if (lastFrame) input.end_image_url = lastFrame
+      return input
+    }
+    if (String(payload.model).endsWith('/reference-to-video')) {
+      if (lastFrame) throw new Error('MAGI-2: el último fotograma no se puede combinar con referencias.')
+      // A first frame picked as such travels as the last reference image
+      const refImages = [...images, ...(firstFrame ? [firstFrame] : [])]
+      if (refImages.length > 10) throw new Error('MAGI-2 admite como máximo 10 imágenes de referencia.')
+      if (videos.length > 5) throw new Error('MAGI-2 admite como máximo 5 videos de referencia (30 s en total).')
+      if (audios.length > 5) throw new Error('MAGI-2 admite como máximo 5 audios de referencia (30 s en total).')
+      if (refImages.length) input.reference_image_urls = refImages
+      if (videos.length) input.reference_video_urls = videos
+      if (audios.length) input.reference_audio_urls = audios
+      return input
+    }
+    if (!prompt) throw new Error('MAGI-2 necesita un prompt.')
     return input
   }
 
@@ -629,8 +809,13 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     if (videoId === 'fal-ai/bytedance-upscaler/upscale/video') return this.buildBytedanceUpscaleInput(payload)
     if (String(payload.model || '').startsWith('blackforestlabs/flux-3-max/')) return this.buildFlux3MaxInput(payload)
     if (String(payload.model || '').startsWith('blackforestlabs/flux-3.1/')) return this.buildFlux31VideoInput(payload)
+    if (videoId.startsWith('kling/v4.5-preview/')) return this.buildKlingV45PreviewInput(payload)
+    if (videoId.startsWith('pixverse/v7/')) return this.buildPixverseV7Input(payload)
+    if (videoId.startsWith('meta/muse-video-2/')) return this.buildMuseVideo2Input(payload)
     if (String(payload.model || '').startsWith('kling/v4/')) return this.buildKlingV4Input(payload)
     if (String(payload.model || '').startsWith('bytedance/seedance-2.5/us/')) return this.buildSeedance25Input(payload)
+    if (videoId.startsWith('bytedance/seedance-2.6/')) return this.buildSeedance25Input(payload)
+    if (videoId.startsWith('sand-ai/magi-2/')) return this.buildMagi2Input(payload)
     if (String(payload.model || '').startsWith('alibaba/happy-wan/')) return this.buildHappyWanInput(payload)
     if (String(payload.model || '').startsWith('alibaba/wan-3.0/')) return this.buildWan3Input(payload)
     const isTextToVideo = payload.model?.includes('text-to-video')
@@ -1299,7 +1484,7 @@ const IDEOGRAM45_SIZES: Record<string, [string, string]> = {
 const XAI_TTS_VOICES = ['carina', 'zagan', 'helix', 'orion', 'luna', 'iris', 'altair', 'zenith', 'perseus', 'helios', 'lux', 'kepler', 'rigel', 'cosmo', 'celeste', 'ursa', 'sirius', 'lumen', 'castor', 'naksh', 'atlas', 'aurora', 'liora', 'ara', 'eve', 'leo', 'rex', 'sal']
 const XAI_TTS_LANGUAGES = ['auto', 'en', 'ar-EG', 'ar-SA', 'ar-AE', 'bn', 'zh', 'fr', 'de', 'hi', 'id', 'it', 'ja', 'ko', 'pt-BR', 'pt-PT', 'ru', 'es-MX', 'es-ES', 'tr', 'vi']
 
-/** Gemini TTS voices (fal-ai/gemini-3.1-flash-tts) */
+/** Gemini TTS voices (google/gemini-3.8-flash-tts, same 30 as the retired 3.1) */
 const GEMINI_TTS_VOICES = ['Achernar', 'Achird', 'Algenib', 'Algieba', 'Alnilam', 'Aoede', 'Autonoe', 'Callirrhoe', 'Charon', 'Despina', 'Enceladus', 'Erinome', 'Fenrir', 'Gacrux', 'Iapetus', 'Kore', 'Laomedeia', 'Leda', 'Orus', 'Pulcherrima', 'Puck', 'Rasalgethi', 'Sadachbia', 'Sadaltager', 'Schedar', 'Sulafat', 'Umbriel', 'Vindemiatrix', 'Zephyr', 'Zubenelgenubi']
 
 registerRecoverableProvider('fal', () => {

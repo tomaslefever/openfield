@@ -6,11 +6,11 @@ function parseParams(asset: any): any {
   try { return typeof asset?.parameters === 'string' ? JSON.parse(asset.parameters || '{}') : (asset?.parameters || {}) } catch { return {} }
 }
 
-/** Provider that made a Seedance 2.5 draft: MachGen or APIMart */
+/** Provider that made a draft: MachGen (Seedance 2.5, Kling 4.5 Preview) or APIMart (Seedance 2.5) */
 function draftProvider(params: any, asset?: any): 'machgen' | 'apimart' | null {
   const model = String(params?.model || asset?.modelUsed || '')
   if (model.startsWith('apimart/seedance-2-5')) return 'apimart'
-  if (model.includes('Seedance-2.5')) return 'machgen'
+  if (model.includes('Seedance-2.5') || model.includes('Kling-v4.5-preview')) return 'machgen'
   return null
 }
 
@@ -18,7 +18,7 @@ function draftProvider(params: any, asset?: any): 'machgen' | 'apimart' | null {
 function finalCost(params: any, provider: 'machgen' | 'apimart', resolution: string) {
   const model = provider === 'apimart'
     ? findModelById(VIDEO_MODELS, 'apimart/seedance-2-5', { provider: 'apimart' })
-    : findModelById(VIDEO_MODELS, 'machgen/Seedance-2.5/t2v', { provider: 'machgen' })
+    : findModelById(VIDEO_MODELS, String(params?.model || '').includes('Kling-v4.5-preview') ? 'machgen/Kling-v4.5-preview/t2v' : 'machgen/Seedance-2.5/t2v', { provider: 'machgen' })
   if (!model) return null
   const videoRefs: any[] = Array.isArray(params?.videoRefs) ? params.videoRefs : []
   return calcVideoCost(model, {
@@ -132,7 +132,7 @@ export function DraftFinalizeButton({ asset, onOpenFinal, onQueued, className = 
                 key={res}
                 onClick={() => handleClick(res)}
                 disabled={sending}
-                title={`Genera el video final en ${label} a partir de este draft (se cobra como un video normal de ${label})${provider === 'apimart' ? '. APIMart guarda el draft 3 días.' : ''}`}
+                title={`Genera el video final en ${label} a partir de este draft (se cobra como un video normal de ${label})${provider === 'apimart' ? '. APIMart guarda el draft 3 días.' : String(flags?.model || '').includes('Kling-v4.5-preview') ? '. MachGen guarda el draft 14 días.' : ''}`}
                 className="btn-ghost text-xs flex-1 justify-center flex items-center gap-1.5 text-amber-600 hover:text-amber-700 dark:text-amber-300 dark:hover:text-amber-200 disabled:opacity-60"
               >
                 {sending ? <Loader size={12} className="animate-spin" /> : <Sparkles size={12} />}

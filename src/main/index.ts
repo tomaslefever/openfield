@@ -18,6 +18,7 @@ import { applyNativeTheme, normalizeTheme, windowBackground } from './services/t
 import { readSetting } from './ipc/helpers'
 import { registerAssetProtocol } from './services/asset-protocol'
 import { registerSystemAudioCapture } from './services/system-audio'
+import { closeMiniWindow } from './services/mini-window'
 
 const isDev = process.env.NODE_ENV === 'development' || process.argv.includes('--dev')
 let mainWindow: BrowserWindow | null = null
@@ -99,7 +100,8 @@ async function createWindow() {
     await mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
   }
 
-  mainWindow.on('closed', () => { mainWindow = null })
+  // The mini window is a satellite of the main one: it does not keep the app alive on its own.
+  mainWindow.on('closed', () => { mainWindow = null; closeMiniWindow() })
 }
 
 async function initialize() {

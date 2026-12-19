@@ -21,6 +21,58 @@ export interface Workspace {
   updatedAt: number
   stats?: WorkspaceStats
   lastImageUrl?: string
+  /** When the workspace's latest successful generation finished (ms), if it has any */
+  lastGeneratedAt?: number
+  /** Finished image/video generations never opened in the viewer */
+  unseenCount?: number
+}
+
+/** A generation, not a file the user brought in (uploads, references, imports) */
+const GENERATED_SQL = "COALESCE(a.model_used, '') NOT IN ('upload', 'ref', 'import')"
+/** The generation finished and has its file (not a placeholder, an error or a pending row) */
+const SUCCEEDED_SQL = `(COALESCE(a.local_path, '') != ''
+  OR (COALESCE(a.file_path, '') != '' AND a.file_path NOT LIKE '__error__%' AND a.file_path NOT LIKE 'pending-%'))`
+
+export interface WorkspaceActivity {
+  lastGeneratedAt?: number
+  unseenCount: number
+}
+
+/**
+ * Per workspace: when its latest successful generation finished (the task's completion time,
+ * or the asset's creation for generations without a task) and how many finished image/video
+ * generations were never opened in the viewer.
+ */
+export function getWorkspaceActivityMap(): Record<string, WorkspaceActivity> {
+  const raw = getRawDb()
+  const map: Record<string, WorkspaceActivity> = {}
+  try {
+    const rows = raw.prepare(`
+      SELECT a.workspace_id,
+        MAX(COALESCE(t.completed_at, a.created_at)) AS last_generated_at,
+        SUM(CASE WHEN a.seen_at IS NULL AND a.type IN ('image', 'video')
+                  AND (a.is_archived = 0 OR a.is_archived IS NULL) THEN 1 ELSE 0 END) AS unseen
+      FROM assets a
+      LEFT JOIN tasks t ON t.task_id = a.task_id
+      WHERE ${GENERATED_SQL} AND ${SUCCEEDED_SQL}
+      GROUP BY a.workspace_id
+    `).all() as any[]
+    for (const r of rows) {
+      const wid = r.workspaceId || r.workspace_id
+      if (!wid) continue
+      const last = Number(r.lastGeneratedAt ?? r.last_generated_at) || 0
+      map[wid] = { lastGeneratedAt: last || undefined, unseenCount: Number(r.unseen) || 0 }
+    }
+  } catch (err) {
+    console.warn('[WorkspaceService] Failed to load workspace activity:', err)
+  }
+  return map
+}
+
+/** Records that an asset was opened in the viewer. Returns whether it was unseen until now. */
+export function markAssetSeen(id: string): boolean {
+  const res = getRawDb().prepare('UPDATE assets SET seen_at = ? WHERE id = ? AND seen_at IS NULL').run(Date.now(), id)
+  return res.changes > 0
 }
 
 function rowToWorkspace(row: any): Workspace {
@@ -191,10 +243,13 @@ export function listWorkspaces(): Workspace[] {
   const rows = raw.prepare('SELECT * FROM workspaces ORDER BY created_at ASC').all() as any[]
   const statsMap = getWorkspaceStatsMap()
   const imageMap = getWorkspaceLastImageMap()
+  const activityMap = getWorkspaceActivityMap()
   return rows.map((r) => {
     const ws = rowToWorkspace(r)
     ws.stats = statsMap[ws.id] || { totalAssets: 0, images: 0, videos: 0, audio: 0 }
     ws.lastImageUrl = imageMap[ws.id] || undefined
+    ws.lastGeneratedAt = activityMap[ws.id]?.lastGeneratedAt
+    ws.unseenCount = activityMap[ws.id]?.unseenCount || 0
     return ws
   })
 }
@@ -205,8 +260,11 @@ export function getWorkspace(id: string): Workspace | null {
   const ws = rowToWorkspace(row)
   const statsMap = getWorkspaceStatsMap()
   const imageMap = getWorkspaceLastImageMap()
+  const activity = getWorkspaceActivityMap()[ws.id]
   ws.stats = statsMap[ws.id] || { totalAssets: 0, images: 0, videos: 0, audio: 0 }
   ws.lastImageUrl = imageMap[ws.id] || undefined
+  ws.lastGeneratedAt = activity?.lastGeneratedAt
+  ws.unseenCount = activity?.unseenCount || 0
   return ws
 }
 

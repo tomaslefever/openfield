@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { startNativeAssetDrag } from '@/lib/native-drag'
 import { Coins, Loader, AlertCircle, X, Clock, Cloud, CheckSquare, Square, Search, Star, RefreshCw, Video } from 'lucide-react'
 import { toast } from 'sonner'
 import { PromptComposer, type PromptComposerHandle } from '../components/PromptComposer'
@@ -97,6 +98,8 @@ const MODEL_NAMES: Record<string, string> = {
   'kling/v4/text-to-video': 'Kling 4.0',
   'kling/v4/image-to-video': 'Kling 4.0',
   'kling/v4/reference-to-video': 'Kling 4.0',
+  'kling/v4.5-preview/text-to-video': 'Kling 4.5 Preview',
+  'kling/v4.5-preview/image-to-video': 'Kling 4.5 Preview',
   'kling/v4/flash/text-to-video': 'Kling 4.0 Flash',
   'kling/v4/flash/image-to-video': 'Kling 4.0 Flash',
   'kling/v4/flash/reference-to-video': 'Kling 4.0 Flash',
@@ -109,6 +112,25 @@ const MODEL_NAMES: Record<string, string> = {
   'google/gemini-omni-flash-1-2': 'Gemini Omni 1.2 Flash',
   'pixverse-v6-max/text-to-video': 'PixVerse V6 Max',
   'pixverse-v6-max/image-to-video': 'PixVerse V6 Max',
+  'pixverse-v7/text-to-video': 'PixVerse V7',
+  'pixverse-v7/image-to-video': 'PixVerse V7',
+  'pixverse-v7/reference-to-video': 'PixVerse V7',
+  'pixverse/v7/text-to-video': 'PixVerse V7',
+  'pixverse/v7/image-to-video': 'PixVerse V7',
+  'pixverse/v7/reference-to-video': 'PixVerse V7',
+  'apimart/pixverse-v7': 'PixVerse V7',
+  'apimart/seedance-2-6': 'Seedance 2.6',
+  'apimart/seedance-2-6/extend': 'Seedance 2.6 Extend',
+  'apimart/kling-v4.5-preview': 'Kling 4.5 Preview',
+  'apimart/muse-video-2-ext': 'Muse Video 2 Ext',
+  'apimart/muse-video-2-ext/edit': 'Muse Video 2 Ext Edit',
+  'apimart/muse-video-2-ext/extend': 'Muse Video 2 Ext Extend',
+  'pixverse/pixverse-v7': 'PixVerse V7',
+  'meta/muse-video-2/text-to-video': 'Muse Video 2',
+  'meta/muse-video-2/image-to-video': 'Muse Video 2',
+  'meta/muse-video-2/reference-to-video': 'Muse Video 2',
+  'meta/muse-video-2/video-to-video': 'Muse Video 2 Edit',
+  'meta/muse-video-2/continue-video': 'Muse Video 2 Extend',
   'video/upscale': 'KIE Video Upscale',
   'kwaivgi/kling-v4.0': 'Kling 4.0',
   'kwaivgi/kling-v3-video': 'Kling 3.0',
@@ -139,6 +161,22 @@ const MODEL_NAMES: Record<string, string> = {
   'blackforestlabs/flux-3.1/text-to-video': 'FLUX 3.1 Video',
   'blackforestlabs/flux-3.1/image-to-video': 'FLUX 3.1 Video',
   'blackforestlabs/flux-3.1/reference-to-video': 'FLUX 3.1 Video',
+  'blackforestlabs/flux-3.1/fast/text-to-video': 'FLUX 3.1 Video Fast',
+  'blackforestlabs/flux-3.1/fast/image-to-video': 'FLUX 3.1 Video Fast',
+  'blackforestlabs/flux-3.1/fast/reference-to-video': 'FLUX 3.1 Video Fast',
+  'bytedance/seedance-2.6/text-to-video': 'Seedance 2.6',
+  'bytedance/seedance-2.6/image-to-video': 'Seedance 2.6',
+  'bytedance/seedance-2.6/reference-to-video': 'Seedance 2.6',
+  'sand-ai/magi-2/text-to-video': 'MAGI-2',
+  'sand-ai/magi-2/image-to-video': 'MAGI-2',
+  'sand-ai/magi-2/reference-to-video': 'MAGI-2',
+  'muse/video-2-0': 'Muse Video 2',
+  'muse/video-2-0/extend': 'Muse Video 2 Extend',
+  'kling-4.5-preview/text-to-video': 'Kling 4.5 Preview',
+  'kling-4.5-preview/image-to-video': 'Kling 4.5 Preview',
+  'kwaivgi/kling-v4.5-preview': 'Kling 4.5 Preview',
+  'replicate/bytedance/seedance-2.6': 'Seedance 2.6',
+  'replicate/bytedance/seedance-2.6-flash': 'Seedance 2.6 Flash',
   'machgen/MiniMax-H3/t2v': 'MiniMax H3',
   'machgen/MiniMax-H3/i2v': 'MiniMax H3',
   'machgen/MiniMax-H3/fflf': 'MiniMax H3',
@@ -166,6 +204,11 @@ const MODEL_NAMES: Record<string, string> = {
   'machgen/Vidu-Q3-Pro/ref': 'Vidu-Q3-Pro',
   'machgen/Vidu-Q3-Pro': 'Vidu-Q3-Pro',
   'machgen/Seedance-2.5/t2v': 'Seedance 2.5',
+  'machgen/Kling-v4.5-preview/t2v': 'Kling 4.5 Preview',
+  'machgen/Kling-v4.5-preview/i2v': 'Kling 4.5 Preview',
+  'machgen/Kling-v4.5-preview/fflf': 'Kling 4.5 Preview',
+  'machgen/Muse-Video-2.0/t2v': 'Muse Video 2',
+  'machgen/Muse-Video-2.0/ref': 'Muse Video 2',
   'machgen/Seedance-2.5/i2v': 'Seedance 2.5',
   'machgen/Seedance-2.5/fflf': 'Seedance 2.5',
   'machgen/Seedance-2.5/ref': 'Seedance 2.5',
@@ -409,8 +452,8 @@ export function VideoGenPage() {
       const isKlingModel = params?.provider === 'klingai' || params?.model?.startsWith('klingai/')
       const isPrunaModel = params?.provider === 'pruna' || params?.model?.startsWith('pruna/')
       const isMachgenModel = params?.provider === 'machgen' || params?.model?.startsWith('machgen/') || params?.model?.includes('MachGen') || params?.model?.includes('MiniMax-H3') || params?.model?.includes('Wan2.2') || params?.model?.includes('LTX-2.3') || params?.model?.includes('Vidu-Q3') || params?.model?.includes('Topaz-')
-      const isReplicateModel = params?.provider === 'replicate' || params?.model?.startsWith('prunaai/') || params?.model?.startsWith('philz1337x/')
-      const isFalModel = params?.provider === 'fal' || params?.model?.startsWith('minimax/') || params?.model?.startsWith('blackforestlabs/') || params?.model?.startsWith('kling/v4/')
+      const isReplicateModel = params?.provider === 'replicate' || params?.model?.startsWith('prunaai/') || params?.model?.startsWith('philz1337x/') || params?.model === 'pixverse/pixverse-v7'
+      const isFalModel = params?.provider === 'fal' || params?.model?.startsWith('minimax/') || params?.model?.startsWith('blackforestlabs/') || params?.model?.startsWith('kling/v4/') || params?.model?.startsWith('kling/v4.5-preview/') || params?.model?.startsWith('pixverse/v7/') || params?.model?.startsWith('meta/muse-video-2/') || params?.model?.startsWith('meta/muse-image-2') || params?.model?.startsWith('sand-ai/magi-2/') || params?.model?.startsWith('bytedance/seedance-2.6/')
       if (isKlingModel) {
         await api?.kling.generate(params)
       } else if (isPrunaModel) {
@@ -610,6 +653,7 @@ export function VideoGenPage() {
                   const draggedAssets = isSel && selectedIds.size > 1
                     ? assets.filter((a: any) => selectedIds.has(a.id))
                     : [asset]
+                  if (startNativeAssetDrag(e, draggedAssets)) return
                   e.dataTransfer.setData('application/x-openfield-assets', JSON.stringify(draggedAssets))
                   e.dataTransfer.setData('application/x-openfield-asset', JSON.stringify(asset))
                   e.dataTransfer.setData('text/plain', asset.id)

@@ -266,8 +266,10 @@ const GPT26_EXTRA_PARAMS_DESC = 'GPT Image 2.6 on KIE (gpt-image-2-6/*) takes: q
 function addGpt26RoleRefs(payload: any, model: string, args: Record<string, any>): void {
   const roles = ([['mask_asset_id', 'mask'], ['markup_asset_id', 'markup']] as const).filter(([arg]) => args[arg])
   if (roles.length === 0) return
-  if (!/^gpt-image-2-6\/(flare|sunburst)-/.test(model)) {
-    throw new ToolInputError('mask_asset_id / markup_asset_id only work with GPT Image 2.6 Flare or Sunburst on KIE (gpt-image-2-6/flare-* or gpt-image-2-6/sunburst-*)')
+  // Nano Banana 3 on KIE takes a mask too (mask_url: PNG, white = edited), but no markup
+  const nb3Mask = model === 'nano-banana-3' && roles.length === 1 && roles[0][1] === 'mask'
+  if (!nb3Mask && !/^gpt-image-2-6\/(flare|sunburst)-/.test(model)) {
+    throw new ToolInputError('mask_asset_id / markup_asset_id only work with GPT Image 2.6 Flare or Sunburst on KIE (gpt-image-2-6/flare-* or gpt-image-2-6/sunburst-*); mask_asset_id also with nano-banana-3 (KIE)')
   }
   if (roles.length > 1) throw new ToolInputError('Pass either mask_asset_id or markup_asset_id, not both')
   const [arg, role] = roles[0]
@@ -310,7 +312,7 @@ function modelForReferences(model: string, type: string, payload: any): string {
 }
 
 /** Replicate models whose queue builder takes every image (mirrors REPLICATE_ALL_IMAGES in PromptComposer) */
-const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
+const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3', 'pixverse/pixverse-v7', 'replicate/bytedance/seedance-2.6', 'replicate/bytedance/seedance-2.6-flash'])
 
 /** Provider-specific payload shape the renderer produces before sending. */
 function adaptPayloadForProvider(provider: QueueProvider, type: string, payload: any): void {
@@ -629,8 +631,8 @@ export function getGenerationTools(): McpTool[] {
           start_frame_asset_id: { type: 'string', description: 'Video: image asset pinned as the first frame (image-to-video). Allowed; for character videos prefer passing the frame in reference_asset_ids.' },
           end_frame_asset_id: { type: 'string', description: 'Video: image asset used as last frame' },
           count: { type: 'number', minimum: 1, description: 'Variants to queue, 1–4. Default 1' },
-          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24}). Nano Banana 3 on APIMart (gemini-nano-banana-3) takes thinking_level (minimal|medium|high, default medium) and media_resolution (low|medium|high|ultra_high). ' + GPT26_EXTRA_PARAMS_DESC },
-          mask_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: inpaint mask image (PNG; transparent = area to edit) for the first reference in reference_asset_ids. Not with markup_asset_id, nor with GIF/SVG output.' },
+          extra_params: { type: 'object', description: 'Advanced provider fields merged into the payload as-is (e.g. {"sound": true, "fps": 24}). Nano Banana 3 on APIMart (gemini-nano-banana-3) takes thinking_level (minimal|medium|high, default medium) and media_resolution (low|medium|high|ultra_high). Nano Banana 3 on KIE (nano-banana-3) takes outputFormat (png|jpeg|webp), background (transparent|opaque) and videoUrl (public YouTube link or MP4/MOV/WebM URL, <= 100 MB, <= 10 min); nano-banana-3-upscale takes the first reference, resolution 2K|4K|8K and outputFormat. ' + GPT26_EXTRA_PARAMS_DESC },
+          mask_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: inpaint mask image (PNG; transparent = area to edit) for the first reference in reference_asset_ids. Not with markup_asset_id, nor with GIF/SVG output. Also Nano Banana 3 on KIE (nano-banana-3): black-and-white PNG the size of the first reference, WHITE = area to edit; forces aspect ratio auto, not with a video reference.' },
           markup_asset_id: { type: 'string', description: 'GPT Image 2.6 Flare / Sunburst (KIE) edit: transparent PNG with drawn instructions, overlaid on the first reference in reference_asset_ids. Not with mask_asset_id.' },
           user_model_confirmation: MODEL_CONFIRMATION_PROP,
         },

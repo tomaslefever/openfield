@@ -8,6 +8,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { getFFmpeg } from '../../ffmpeg'
 import { resolveAssetFileForUpload } from '../../asset-file'
+import { pixverseV7Prompt } from '../../pixverse-v7'
 
 const KIE_AUDIO_MIMES = new Set(['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'])
 
@@ -68,6 +69,18 @@ function kling4Mentions(prompt: string, allowed: Set<string>, rename: (tag: stri
       const mapped = rename(tag.toLowerCase())
       return mapped && allowed.has(mapped) ? `@${mapped}` : tag
     })
+}
+
+/**
+ * Muse Video 2.0 cites references as @Image1 / @Video1 / @Audio1, case-sensitive and numbered from
+ * 1 in array order. The composer writes @image1 / @image_1; this also accepts "@Image 1". App
+ * element tokens (@element:Name) become plain text.
+ */
+function museVideoPrompt(prompt: unknown): string {
+  return String(prompt || '')
+    .replace(/@element:/gi, '')
+    .replace(/@(image|video|audio)[_ ]?(\d+)\b/gi, (_m, kind: string, n: string) => `@${kind[0].toUpperCase()}${kind.slice(1).toLowerCase()}${n}`)
+    .trim()
 }
 
 /** Attached images in order: imageRefs, else the single imageBase64 / imageUrl */
@@ -614,6 +627,190 @@ export async function generateVideo(client: OpenfieldApiClient, params: Generate
     const ratios = ['16:9', '4:3', '1:1', '3:4', '9:16', '2:3', '3:2', '21:9']
     pvInput.aspect_ratio = params.aspectRatio && ratios.includes(params.aspectRatio) ? params.aspectRatio : '16:9'
     return createTask(client, 'pixverse-v6-max/text-to-video', pvInput)
+  }
+
+  // PixVerse V7 (docs.kie.ai/market/pixverse/v7-*): 3–60 s, 480p/720p/1080p/2k in "quality",
+  // optional audio (free). Text-to-video; image-to-video with one image (image_urls, the output
+  // follows its ratio); Fusion / reference-to-video with up to 30 images, 5 videos and 5 audios,
+  // named image1 / video1 / audio1 and cited as "@image1 " in the prompt. No last frame.
+  if (params.model.startsWith('pixverse-v7/')) {
+    if (params.lastFrameBase64 || params.lastFrameUrl) {
+      throw new Error('PixVerse V7 no admite último fotograma: usa un primer fotograma o referencias.')
+    }
+    const res = String(params.resolution || '').toLowerCase().replace('-audio', '')
+    const pvInput: Record<string, any> = {
+      quality: ['480p', '720p', '1080p', '2k'].includes(res) ? res : '720p',
+      duration: Math.min(60, Math.max(3, Math.round(Number(params.duration) || 5))),
+      generate_audio_switch: !!params.sound,
+    }
+    const prompt = pixverseV7Prompt(params.prompt)
+    const ratios = ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3']
+    const ffRef = params.firstFrameBase64 || params.firstFrameUrl ? { base64: params.firstFrameBase64, url: params.firstFrameUrl } : undefined
+
+    if (params.model === 'pixverse-v7/image-to-video') {
+      const image = (await uploadRef(client, ffRef, 'image/png')) || (await uploadRef(client, imageInputsOf(params)[0], 'image/png'))
+      if (!image) throw new Error('PixVerse V7 Image-to-Video necesita un primer fotograma o una imagen.')
+      pvInput.image_urls = [image]
+      if (prompt) pvInput.prompt = prompt
+      return createTask(client, params.model, pvInput)
+    }
+
+    if (params.model === 'pixverse-v7/reference-to-video') {
+      const imageRefs = [...(ffRef ? [ffRef] : []), ...imageInputsOf(params)]
+      if (imageRefs.length > 30) throw new Error('PixVerse V7 admite como máximo 30 imágenes de referencia.')
+      if ((params.videoRefs?.length || 0) > 5 || (params.audioRefs?.length || 0) > 5) {
+        throw new Error('PixVerse V7 admite como máximo 5 videos y 5 audios de referencia (30 s en total por tipo).')
+      }
+      const imageUrls: string[] = []
+      for (const ref of imageRefs) {
+        const url = await uploadRef(client, ref, 'image/png')
+        if (url) imageUrls.push(url)
+      }
+      const videoUrls: string[] = []
+      for (const ref of params.videoRefs || []) {
+        const url = await uploadRef(client, ref, 'video/mp4')
+        if (url) videoUrls.push(url)
+      }
+      const audioUrls: string[] = []
+      for (const ref of params.audioRefs || []) {
+        if (ref.base64) {
+          const audio = await ensureKieAudioRef(ref.base64, ref.mime || 'audio/mpeg')
+          const url = await uploadFileBase64(client, audio.base64, audio.mime)
+          if (url) audioUrls.push(url)
+        } else if (ref.audioUrl) {
+          audioUrls.push(ref.audioUrl)
+        }
+      }
+      if (!imageUrls.length && !videoUrls.length) throw new Error('PixVerse V7 Fusion necesita al menos una imagen o un video de referencia.')
+      if (!prompt) throw new Error('PixVerse V7 Fusion necesita un prompt que cite las referencias (@image1, @video1, @audio1).')
+      pvInput.prompt = prompt
+      if (imageUrls.length) pvInput.image_references = imageUrls.map((image_url, i) => ({ image_url, ref_name: `image${i + 1}` }))
+      if (videoUrls.length) pvInput.video_references = videoUrls.map((video_url, i) => ({ video_url, ref_name: `video${i + 1}` }))
+      if (audioUrls.length) pvInput.audio_references = audioUrls.map((audio_url, i) => ({ audio_url, ref_name: `audio${i + 1}` }))
+      // The documented examples send a fixed ratio; "auto" is not listed for KIE, so it falls back to 16:9
+      pvInput.aspect_ratio = params.aspectRatio && ratios.includes(params.aspectRatio) ? params.aspectRatio : '16:9'
+      return createTask(client, params.model, pvInput)
+    }
+
+    if (!prompt) throw new Error('PixVerse V7 necesita un prompt.')
+    pvInput.prompt = prompt
+    pvInput.aspect_ratio = params.aspectRatio && ratios.includes(params.aspectRatio) ? params.aspectRatio : '16:9'
+    return createTask(client, 'pixverse-v7/text-to-video', pvInput)
+  }
+
+  // Muse Video 2.0 (Meta, docs.kie.ai/market/muse/video-2-0, 2026-12-19): one endpoint, 720p with
+  // sound, 4–30 s (or -1 = the model decides). Up to 20 images, 5 videos (≤ 30 s in total) and
+  // 5 audios, cited as @Image1 / @Video1 / @Audio1 in array order. No first / last frame fields:
+  // image-to-video is a reference image plus the prompt. The renderer-only id muse/video-2-0/extend
+  // sends the attached video as previous_video (the result is only the new clip). The input is
+  // strict: images, aspect_ratio or watermark return 422.
+  if (params.model === 'muse/video-2-0' || params.model === 'muse/video-2-0/extend') {
+    const extend = params.model.endsWith('/extend')
+    if (params.lastFrameBase64 || params.lastFrameUrl) {
+      throw new Error('Muse Video 2 no admite último fotograma: usa imágenes de referencia y descríbelo en el prompt.')
+    }
+    const prompt = museVideoPrompt(params.prompt)
+    if (!prompt) throw new Error('Muse Video 2 necesita un prompt.')
+    if (prompt.length > 32000) throw new Error('El prompt de Muse Video 2 admite como máximo 32000 caracteres.')
+
+    // The first frame goes after the attached images so the composer's @Image tags keep their numbers
+    const ffRef = params.firstFrameBase64 || params.firstFrameUrl ? { base64: params.firstFrameBase64, url: params.firstFrameUrl } : undefined
+    const imageRefs = [...imageInputsOf(params), ...(ffRef ? [ffRef] : [])]
+    const videoRefs = params.videoRefs || []
+    if (imageRefs.length > 20) throw new Error('Muse Video 2 admite como máximo 20 imágenes de referencia.')
+    if ((params.audioRefs?.length || 0) > 5) throw new Error('Muse Video 2 admite como máximo 5 audios de referencia.')
+    if (extend) {
+      if (!videoRefs.length) throw new Error('Muse Video 2 Extend necesita el video que se va a continuar.')
+      if (videoRefs.length > 1) throw new Error('Muse Video 2 Extend admite un solo video: el plano que se va a continuar.')
+    } else if (videoRefs.length > 5) {
+      throw new Error('Muse Video 2 admite como máximo 5 videos de referencia (30 s en total).')
+    }
+
+    const requested = Math.round(Number(params.duration))
+    const ratio = params.aspectRatio === 'adaptive' ? 'auto' : params.aspectRatio
+    const museInput: Record<string, any> = {
+      prompt,
+      ratio: ratio && ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto'].includes(ratio) ? ratio : '16:9',
+      resolution: '720p',
+      duration: requested === -1 ? -1 : Math.min(30, Math.max(4, requested || 10)),
+    }
+
+    const imageUrls: string[] = []
+    for (const ref of imageRefs) {
+      const url = await uploadRef(client, ref, 'image/png')
+      if (url) imageUrls.push(url)
+    }
+    const videoUrls: string[] = []
+    for (const ref of videoRefs) {
+      const url = await uploadRef(client, ref, 'video/mp4')
+      if (url) videoUrls.push(url)
+    }
+    const audioUrls: string[] = []
+    for (const ref of params.audioRefs || []) {
+      if (ref.base64) {
+        const audio = await ensureKieAudioRef(ref.base64, ref.mime || 'audio/mpeg')
+        const url = await uploadFileBase64(client, audio.base64, audio.mime)
+        if (url) audioUrls.push(url)
+      } else if (ref.audioUrl) {
+        audioUrls.push(ref.audioUrl)
+      }
+    }
+    if (imageUrls.length) museInput.reference_images = imageUrls
+    if (audioUrls.length) museInput.reference_audios = audioUrls
+    if (extend) {
+      if (!videoUrls.length) throw new Error('Muse Video 2 Extend no pudo subir el video que se va a continuar.')
+      museInput.previous_video = videoUrls[0]
+    } else if (videoUrls.length) {
+      museInput.reference_videos = videoUrls
+    }
+    return createTask(client, 'muse/video-2-0', museInput)
+  }
+
+  // Kling 4.5 Preview (docs.kie.ai/market/kling/v4-5-preview-text-to-video and
+  // .../v4-5-preview-image-to-video, 2026-12-19): 3–45 s at 480p or 1080p, audio always on.
+  // Text-to-video takes aspect_ratio; image-to-video takes a start frame (required) and an optional
+  // end frame, and has no aspect_ratio. No reference media and no draft → final step: 480p is just
+  // the cheaper resolution. The duration is always sent: without it KIE bills the length the prompt
+  // states, or 30 s.
+  if (params.model.startsWith('kling-4.5-preview/')) {
+    if ((params.videoRefs?.length || 0) > 0 || (params.audioRefs?.length || 0) > 0) {
+      throw new Error('Kling 4.5 Preview no admite videos ni audios de referencia.')
+    }
+    const res = String(params.resolution || '').toLowerCase()
+    const klingInput: Record<string, any> = {
+      // The composer may append "-audio" to the resolution of Kling models
+      resolution: res.startsWith('480p') ? '480p' : '1080p',
+      duration: Math.min(45, Math.max(3, Math.round(Number(params.duration) || 5))),
+    }
+    const prompt = (params.prompt || '').trim()
+    const hasLastFrame = !!(params.lastFrameBase64 || params.lastFrameUrl)
+    // A single attached image stands in for the start frame, as in the other image-to-video models
+    const ffRef = params.firstFrameBase64 || params.firstFrameUrl
+      ? { base64: params.firstFrameBase64, url: params.firstFrameUrl }
+      : imageInputsOf(params)[0]
+
+    if (params.model === 'kling-4.5-preview/image-to-video' || ffRef || hasLastFrame) {
+      if (!ffRef) {
+        throw new Error(hasLastFrame
+          ? 'Kling 4.5 Preview no admite solo último fotograma: agrega también el primero.'
+          : 'Kling 4.5 Preview Image-to-Video necesita un primer fotograma.')
+      }
+      const firstFrame = await uploadRef(client, ffRef, 'image/png')
+      if (!firstFrame) throw new Error('Kling 4.5 Preview no pudo subir el primer fotograma.')
+      klingInput.first_frame_url = firstFrame
+      if (hasLastFrame) {
+        const lastFrame = await uploadRef(client, { base64: params.lastFrameBase64, url: params.lastFrameUrl }, 'image/png')
+        if (lastFrame) klingInput.last_frame_url = lastFrame
+      }
+      if (prompt) klingInput.prompt = prompt
+      return createTask(client, 'kling-4.5-preview/image-to-video', klingInput)
+    }
+
+    if (!prompt) throw new Error('Kling 4.5 Preview necesita un prompt.')
+    klingInput.prompt = prompt
+    const ratio = params.aspectRatio
+    klingInput.aspect_ratio = ratio && ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(ratio) ? ratio : 'auto'
+    return createTask(client, 'kling-4.5-preview/text-to-video', klingInput)
   }
 
   // KIE Video Upscale (docs.kie.ai/market/kie/video-upscale): one public source video (≤ 50 MB,

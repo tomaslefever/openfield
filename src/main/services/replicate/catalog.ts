@@ -122,6 +122,25 @@ export const REPLICATE_MODELS: ReplicateModelCatalogEntry[] = [
   // video edit (base_video); 3–30 s. $0.157/s 720p, $0.235/s 1080p; with any video input
   // $0.094 / $0.141 per second, billed on output + max(input, output) seconds
   { id: 'kwaivgi/kling-v4.0', name: 'Kling 4.0', category: 'Kling', type: 'video', costPerSecond: 0.157, resolutions: ['720p', '1080p'] },
+  // Kling 4.5 Preview (replicate.com/kwaivgi/kling-v4.5-preview, 2026-12-19): text, or a start
+  // frame (+ end frame), cited as @image_1 / @image_2; 3–45 s; 16:9, 9:16, 1:1, 21:9 (from the
+  // frames when there are any). No references, no audio switch. $0.049/s 480p, $0.197/s 1080p
+  { id: 'kwaivgi/kling-v4.5-preview', name: 'Kling 4.5 Preview', category: 'Kling', type: 'video', costPerSecond: 0.197, resolutions: ['480p', '1080p'] },
+  // Seedance 2.6 (replicate.com/bytedance/seedance-2.6, 2026-12-19): text, first (+ last) frame, or
+  // references (30 images, 10 videos, 10 audios, cited as [Image1] / [Video1] / [Audio1]); up to
+  // 30 s (-1 = the model picks). 720p or 4k, no 1080p. Per second of output: $0.2527 720p, $1.22 4k;
+  // with any reference video the whole output bills at $1.0584 / $5.08. 720p shown here.
+  // Ids are prefixed: other providers use the bytedance/seedance-* prefix
+  { id: 'replicate/bytedance/seedance-2.6', apiModel: 'bytedance/seedance-2.6', name: 'Seedance 2.6', category: 'ByteDance', type: 'video', costPerSecond: 0.2527, resolutions: ['720p', '4k'] },
+  // Seedance 2.6 Flash (replicate.com/bytedance/seedance-2.6-flash, 2026-12-19): same inputs, 720p
+  // or 1080p. Per second of output: $0.1015 720p, $0.2041 1080p; with any reference video
+  // $0.4234 / $0.8506. No draft flag: Flash is the cheap model
+  { id: 'replicate/bytedance/seedance-2.6-flash', apiModel: 'bytedance/seedance-2.6-flash', name: 'Seedance 2.6 Flash', category: 'ByteDance', type: 'video', costPerSecond: 0.1015, resolutions: ['720p', '1080p'] },
+  // PixVerse V7 (replicate.com/pixverse/pixverse-v7, 2026-12-15): text, one image (image), or
+  // references (30 images, 5 videos, 5 audios, cited as @image1 / @video1 / @audio1); 1–60 s.
+  // $0.03556 / $0.07112 / $0.14223 / $0.26667 per output second at 480p / 720p / 1080p / 2k;
+  // audio and references free. 720p shown here
+  { id: 'pixverse/pixverse-v7', name: 'PixVerse V7', category: 'PixVerse', type: 'video', costPerSecond: 0.07112, resolutions: ['480p', '720p', '1080p', '2k'] },
   // MiniMax H3 Lite / Highspeed (t2v, first/last frame, references). Prices include the
   // launch discount Replicate shows (−50% until the end of 2026): Lite $0.0125/s 480P, $0.02/s 768P;
   // Highspeed $0.03/s (768P only). Ids are prefixed: bare minimax/* routes to fal.

@@ -8,13 +8,37 @@ import { ensurePlayableVideo } from './asset-manager'
 import { attachTaskNotifications } from './task-notifications'
 import { redactPayload } from './payload-redact'
 import { persistMediaToAssets } from './media-persist'
-import { MachgenApiClient, getMachgenModel, type MachgenTaskInput, type MachgenTaskStatusResponse } from './machgen'
+import { MachgenApiClient, getMachgenModel, type MachgenTaskInput, type MachgenTaskStatusResponse, type MachgenApiModel } from './machgen'
 import { registerRecoverableProvider, readApiKey, RemoteJobFailedError, forgetFailedJob, markPlaceholderFailed, canAutoResume, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { resolveAssetFileForUpload, prepareUploadFile } from './asset-file'
 import { updateDraftAssetFlags } from './draft-final'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
+const ACCOUNT_MODELS_TTL_MS = 10 * 60 * 1000
+
+/** `surfaces[].sizes` of GET /api/v0/models → (width, height) pairs; tolerates pairs, objects and "WxH" strings */
+function parseApiSizes(sizes: any): [number, number][] {
+  const out: [number, number][] = []
+  for (const s of Array.isArray(sizes) ? sizes : []) {
+    let w = 0
+    let h = 0
+    if (Array.isArray(s)) { w = Number(s[0]); h = Number(s[1]) }
+    else if (typeof s === 'string') { const m = s.match(/^(\d+)\s*[x×*]\s*(\d+)$/i); if (m) { w = Number(m[1]); h = Number(m[2]) } }
+    else if (s && typeof s === 'object') { w = Number(s.width ?? s.w); h = Number(s.height ?? s.h) }
+    if (w > 0 && h > 0) out.push([w, h])
+  }
+  return out
+}
+
+/**
+ * The composer writes @image1 / @video1 / @audio1 (also seen as @Image1 or @image_1); each model
+ * documents one spelling: Muse Video 2.0 @Image1 / @Video1 / @Audio1, Kling 4.5 Preview @image1.
+ */
+function normalizeRefTags(prompt: string, style: 'capitalized' | 'lowercase'): string {
+  const word = (w: string) => style === 'capitalized' ? w.charAt(0).toUpperCase() + w.slice(1) : w
+  return prompt.replace(/@(image|video|audio)[_ ]?(\d+)/gi, (_, kind: string, n: string) => `@${word(kind.toLowerCase())}${n}`)
+}
 
 function logRun(raw: any, taskId: string, step: string, message: string, payload?: any, level = 'info', workspaceId?: string) {
   try {
@@ -51,7 +75,7 @@ function pickClosestAllowedSize(sizes: [number, number][], aspectRatio: string |
 }
 
 /**
- * Seedance 2.5 drafts: the draft asset records its 1080p final in its parameters
+ * Drafts (Seedance 2.5, Kling 4.5 Preview): the draft asset records its 1080p final in its parameters
  * (`draftFinalTaskId`, then `draftFinalAssetId` once completed) so it can be marked and
  * never finalized twice. `sourceTaskId` is the draft's MachGen task id.
  */
@@ -73,8 +97,9 @@ function releaseDraftOfFinal(task: any, reason: string) {
  * MachGen returns no per-task charge (only the account balance), so the cost is derived from
  * what the completed task actually rendered — `metadata.duration_secs` and `metadata.height` —
  * times the catalog rate. Models with a `costPerSecWithVideoInput` rate bill input + output
- * seconds at that rate when the task had video refs. Returned in app credits (dollars × 200),
- * or null when not computable.
+ * seconds at that rate when the task had video refs; `inputVideoSameRate` models bill each input
+ * clip, rounded up to a whole second, at the output rate; `billsWholeSeconds` models round the
+ * delivered length up. Returned in app credits (dollars × 200), or null when not computable.
  */
 function machgenTaskCostCredits(model: ReturnType<typeof getMachgenModel>, meta: any, payload?: any): number | null {
   const prices = model?.prices || []
@@ -84,10 +109,15 @@ function machgenTaskCostCredits(model: ReturnType<typeof getMachgenModel>, meta:
     || (height ? prices.reduce((a, b) => Math.abs((b.height || 0) - height) < Math.abs((a.height || 0) - height) ? b : a) : prices[0])
   let dollars: number | null = null
   if (price.costPerSec != null) {
-    const secs = Number(meta?.duration_secs) || 0
+    const deliveredSecs = Number(meta?.duration_secs) || 0
+    const secs = model?.billsWholeSeconds ? Math.ceil(deliveredSecs) : deliveredSecs
     const videoRefs: any[] = Array.isArray(payload?.videoRefs) ? payload.videoRefs : []
     const inputSecs = videoRefs.reduce((s, v) => s + (Number(v?.duration) || 0), 0)
-    if (secs > 0 && videoRefs.length > 0 && price.costPerSecWithVideoInput != null) {
+    if (secs > 0 && model?.inputVideoSameRate) {
+      // e.g. Muse Video 2.0: a 4.25 s clip plus 10 s of output counts as 15 billable seconds
+      const billedInput = videoRefs.reduce((s, v) => s + Math.ceil(Number(v?.duration) || 0), 0)
+      dollars = price.costPerSec * (secs + billedInput)
+    } else if (secs > 0 && videoRefs.length > 0 && price.costPerSecWithVideoInput != null) {
       // machgen.ai/pricing: input + output seconds, at least 5/3 × the output, rounded up
       const billedSecs = Math.max(Math.ceil(secs + inputSecs), Math.ceil(secs * 5 / 3))
       dollars = price.costPerSecWithVideoInput * billedSecs
@@ -103,6 +133,7 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
   readonly processing = new Set<string>()
   private coolingDown = new Set<string>()
   private uploadCache = new Map<string, string>()
+  private accountModels: { at: number; models: MachgenApiModel[] } | null = null
   private maxConcurrent = 2
 
   constructor(apiKey: string) {
@@ -113,6 +144,37 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
 
   setApiKey(apiKey: string) {
     this.apiClient.setApiKey(apiKey)
+  }
+
+  /**
+   * The (width, height) pairs the account may request for an image model and task, from
+   * GET /api/v0/models (cached for a few minutes). Null when the list cannot be read or carries
+   * no sizes: the caller falls back to the catalog. Throws when the account's list does not
+   * include the model at all (early-access models).
+   */
+  private async accountImageSizes(modelId: string, taskType: string, label: string): Promise<[number, number][] | null> {
+    let models: MachgenApiModel[] = []
+    try {
+      if (!this.accountModels || Date.now() - this.accountModels.at > ACCOUNT_MODELS_TTL_MS) {
+        this.accountModels = { at: Date.now(), models: await this.apiClient.listModels('image') }
+      }
+      models = this.accountModels.models
+    } catch (err: any) {
+      console.warn(`[MachGen] Could not list the account's models: ${err?.message || err}`)
+      return null
+    }
+    if (models.length === 0) return null
+    const lower = modelId.toLowerCase()
+    const entry = models.find(m => String(m?.model || '').toLowerCase() === lower || (m?.aliases || []).some(a => String(a).toLowerCase() === lower))
+    if (!entry) {
+      this.accountModels = null // access may be granted later: ask again next time
+      throw new Error(`Tu cuenta de MachGen no tiene acceso a ${label} (acceso anticipado). Solicítalo a MachGen o usa otro modelo.`)
+    }
+    const surfaces = entry.surfaces || []
+    const surface = surfaces.find(sf => sf?.task_type === taskType && parseApiSizes(sf.sizes).length > 0)
+      || surfaces.find(sf => parseApiSizes(sf?.sizes).length > 0)
+    const sizes = parseApiSizes(surface?.sizes)
+    return sizes.length > 0 ? sizes : null
   }
 
   async enqueue(type: string, payload: any): Promise<string> {
@@ -171,6 +233,21 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
     if (!modelId) {
       throw new Error('MachGen error: Model ID is empty or invalid.')
     }
+    const modelLabel = (modelDef?.name || modelId).replace(/ \(MachGen\)$/, '')
+    const isMuseVideo = modelId === 'Muse-Video-2.0'
+    const isKling45 = modelId === 'Kling-v4.5-preview'
+    let prompt: string = payload.prompt || ''
+
+    // Muse 2.0 (image and video): the prompt is required; the video model has no keyframes
+    if (isMuseVideo || modelId === 'Muse-Image-2.0') {
+      if (!prompt.trim()) throw new Error(`${modelLabel} necesita un prompt.`)
+    }
+    if (isMuseVideo) {
+      if (prompt.length > 10000) throw new Error(`El prompt de ${modelLabel} admite como máximo 10.000 caracteres (tiene ${prompt.length}).`)
+      if (payload.lastFrameUrl || payload.lastFrameBase64 || payload.lastFrameAssetId) {
+        throw new Error(`${modelLabel} no admite fotograma final: las imágenes solo guían la escena. Quita el último fotograma o adjúntalo como referencia.`)
+      }
+    }
 
     // Resolves a media source (base64, local path, assetId, file://, data:) to an uploaded MachGen @input/... reference or URL
     const resolveSource = async (source?: string, assetId?: string, defaultMime = 'image/png'): Promise<string | null> => {
@@ -221,8 +298,8 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
       srcImageUrls.push(firstFrameUrl)
       srcImageUrls.push(lastFrameUrl)
       keyframeIndices = [0, -1]
-    } else if (lastFrameUrl && !firstFrameUrl && (modelId === 'MiniMax-H3' || modelId === 'MiniMax-H3-Turbo')) {
-      // Lone end frame uniquely supported by MiniMax-H3 and MiniMax-H3-Turbo
+    } else if (lastFrameUrl && !firstFrameUrl && (modelId === 'MiniMax-H3' || modelId === 'MiniMax-H3-Turbo' || modelDef?.supportsLoneEndFrame)) {
+      // Lone end frame: MiniMax-H3, MiniMax-H3-Turbo and models flagged supportsLoneEndFrame (Kling 4.5 Preview)
       srcImageUrls.push(lastFrameUrl)
       keyframeIndices = [-1]
     } else if (firstFrameUrl) {
@@ -305,6 +382,13 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
       taskType = modelDef.supportedTasks[0]
     }
 
+    // Muse Video 2.0 has no I2V: any attached media (images, a first frame, videos or audio,
+    // even audio alone) makes it R2V, text alone T2V
+    if (isMuseVideo) {
+      const hasMedia = srcImageUrls.length > 0 || payload.imageRefs?.length > 0 || payload.videoRefs?.length > 0 || payload.audioRefs?.length > 0
+      taskType = hasMedia ? 'R2V' : 'T2V'
+    }
+
     // Video Config resolution (only for video generation tasks)
     const isVideoTask = ['T2V', 'I2V', 'R2V'].includes(taskType)
     // Topaz UPSCALE: video models take the source in src_video_urls plus a video_config;
@@ -330,6 +414,8 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
       }
 
       let duration = Number(payload.duration) || 5
+      // Never a "smart" duration (-1): MachGen reserves the model's longest length for it
+      if (duration <= 0) duration = 5
       if (modelDef?.allowedDurations && modelDef.allowedDurations.length > 0 && !modelDef.allowedDurations.includes(duration)) {
         duration = modelDef.allowedDurations.reduce((prev, curr) => Math.abs(curr - duration) < Math.abs(prev - duration) ? curr : prev)
       }
@@ -363,14 +449,21 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
         negative_prompt: payload.negativePrompt || null,
         guidance_scale: payload.guidanceScale != null ? (Array.isArray(payload.guidanceScale) ? payload.guidanceScale : [Number(payload.guidanceScale)]) : null,
       }
+      // Models whose docs only list these three fields (no fps, no audio switch)
+      if (modelDef?.bareVideoConfig) {
+        videoConfig = { duration_secs: duration, height, aspect_ratio: aspectRatio }
+      }
     }
 
-    // Draft mode (Seedance 2.5 T2V/I2V/R2V only): `draft` renders a 480p sample; a task with
-    // `draftSourceTaskId` renders the 1080p final of that sample (the server reuses its prompt,
-    // references, duration, aspect ratio, seed and audio). Both bypass allowedHeights.
-    const draftCapable = modelId === 'Seedance-2.5' && isVideoTask
+    // Draft mode (Seedance 2.5 T2V/I2V/R2V, Kling 4.5 Preview T2V/I2V): `draft` renders a 480p
+    // sample; a task with `draftSourceTaskId` renders the 1080p final of that sample. Seedance
+    // reuses the sample's prompt, references, duration, aspect ratio, seed and audio; Kling
+    // asks for the same prompt and duration again (the final payload is a copy of the draft's)
+    // and accepts the draft for 14 days. Both bypass allowedHeights. On models where 480p only
+    // exists as a draft, a plain 480p request is sent as one.
+    const draftCapable = (modelId === 'Seedance-2.5' || !!modelDef?.supportsDraft) && isVideoTask
     const draftSourceTaskId: string | null = draftCapable && payload.draftSourceTaskId ? String(payload.draftSourceTaskId) : null
-    const isDraft = draftCapable && !draftSourceTaskId && payload.draft === true
+    const isDraft = draftCapable && !draftSourceTaskId && (payload.draft === true || (!!modelDef?.draftOnly480p && videoConfig?.height === 480))
     if (videoConfig && isDraft) videoConfig.height = 480
     if (videoConfig && draftSourceTaskId) videoConfig.height = 1080
 
@@ -392,12 +485,18 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
 
       let width: number | null = payload.width || null
 
-      if (modelDef?.allowedSizes && modelDef.allowedSizes.length > 0) {
+      // Per-account size list (Muse Image 2.0); the catalog list is the fallback
+      let allowedSizes = modelDef?.allowedSizes
+      if (modelDef?.sizesFromApi) {
+        allowedSizes = (await this.accountImageSizes(modelId, taskType, modelLabel)) || allowedSizes
+      }
+
+      if (allowedSizes && allowedSizes.length > 0) {
         // Models with a fixed list of allowed (width, height) pairs: snap to the
         // closest pair by aspect ratio and resolution tier instead of sending a
         // bare height (the API would otherwise derive the width from the source
         // image and reject the combination, e.g. GPT-Image-2.5 I2I 1821x1024).
-        const [w, h] = pickClosestAllowedSize(modelDef.allowedSizes, aspectRatio, height)
+        const [w, h] = pickClosestAllowedSize(allowedSizes, aspectRatio, height)
         width = w
         height = h
         aspectRatio = null
@@ -463,6 +562,9 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
           const imgUrl = await resolveSource(img.url || img.base64 || img.localPath, img.assetId, img.mime || 'image/png')
           if (imgUrl) refUrls.push(imgUrl)
         }
+        // Muse Video 2.0 pins no frames: a first frame becomes one more reference, after the
+        // attached ones so the prompt's @Image numbers keep pointing at the same files
+        if (isMuseVideo && firstFrameUrl && refUrls.length > 0 && !refUrls.includes(firstFrameUrl)) refUrls.push(firstFrameUrl)
         finalImageUrls = refUrls.length > 0 ? refUrls : (srcImageUrls.length > 0 ? srcImageUrls : null)
       } else {
         finalImageUrls = srcImageUrls.length > 0 ? srcImageUrls : null
@@ -491,6 +593,37 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
       finalImageUrls = srcImageUrls.length > 0 ? [srcImageUrls[0]] : null
     }
 
+    // Reference limits from the model's docs (R2V references, I2I inputs)
+    if (isR2V || isI2I) {
+      const kindLabel = isR2V ? ' de referencia' : ''
+      if (modelDef?.maxImageRefs != null && (finalImageUrls?.length || 0) > modelDef.maxImageRefs) {
+        throw new Error(`${modelLabel} admite como máximo ${modelDef.maxImageRefs} imágenes${kindLabel} (hay ${finalImageUrls!.length}).`)
+      }
+      if (isR2V && modelDef?.maxVideoRefs != null && srcVideoUrls.length > modelDef.maxVideoRefs) {
+        throw new Error(`${modelLabel} admite como máximo ${modelDef.maxVideoRefs} videos de referencia (hay ${srcVideoUrls.length}).`)
+      }
+      if (isR2V && modelDef?.maxAudioRefs != null && srcAudioUrls.length > modelDef.maxAudioRefs) {
+        throw new Error(`${modelLabel} admite como máximo ${modelDef.maxAudioRefs} audios de referencia (hay ${srcAudioUrls.length}).`)
+      }
+    }
+    if (isMuseVideo && isR2V) {
+      // Durations are only checked when the composer recorded them
+      const videoSecs: number[] = (payload.videoRefs || []).map((v: any) => Number(v?.duration) || 0).filter((d: number) => d > 0)
+      if (videoSecs.some(d => d < 4 || d > 30)) throw new Error(`${modelLabel}: cada video de referencia debe durar entre 4 y 30 s.`)
+      if (videoSecs.reduce((a, b) => a + b, 0) > 30) throw new Error(`${modelLabel}: los videos de referencia pueden sumar como máximo 30 s.`)
+      const audioSecs: number[] = (payload.audioRefs || []).map((a: any) => Number(a?.duration) || 0).filter((d: number) => d > 0)
+      if (audioSecs.some(d => d > 30)) throw new Error(`${modelLabel}: cada audio de referencia puede durar como máximo 30 s.`)
+      // Numbered references (@Image1 / @Video1 / @Audio1) unless the payload maps named subjects
+      if (!payload.subjectToImageIds && !payload.subjectToVideoIds && !payload.subjectToAudioIds) {
+        prompt = normalizeRefTags(prompt, 'capitalized')
+      }
+    }
+    if (isKling45 && isI2V) {
+      if (!finalImageUrls) throw new Error(`${modelLabel} necesita un primer o un último fotograma para imagen a video.`)
+      // Frames are cited as @image1 / @image2 in src_image_urls order
+      prompt = normalizeRefTags(prompt, 'lowercase')
+    }
+
     if (isVideoUpscale && srcVideoUrls.length === 0) throw new Error('Adjunta el video que quieres escalar con Topaz.')
     // Topaz processes (and bills) the whole source video: send its length, rounded up
     const sourceVideoSecs = Number(payload.videoRefs?.[0]?.duration) || 0
@@ -507,7 +640,7 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
     const input: MachgenTaskInput = {
       model: modelId,
       task_type: taskType,
-      prompt: isUpscale ? '' : (payload.prompt || ''),
+      prompt: isUpscale ? '' : prompt,
       enhance_prompt: isUpscale ? null : enhancePrompt,
       prompt_enhancer: payload.promptEnhancer || null,
       seed: payload.seed != null ? Number(payload.seed) : null,

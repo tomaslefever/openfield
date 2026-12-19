@@ -577,6 +577,15 @@ export function runMigrations() {
   // Migration: provider that generated the asset (kie, fal, higgsfield, ...)
   try { raw.exec("ALTER TABLE assets ADD COLUMN provider TEXT DEFAULT ''") } catch {}
 
+  // Migration: when the asset was first opened in the viewer. NULL on a finished generation
+  // means "not seen yet". Assets that predate the column count as seen, so the update runs
+  // only on the call that adds the column.
+  try {
+    raw.exec('ALTER TABLE assets ADD COLUMN seen_at INTEGER')
+    raw.prepare('UPDATE assets SET seen_at = COALESCE(updated_at, created_at, ?)').run(Date.now())
+  } catch {}
+  try { raw.exec('CREATE INDEX IF NOT EXISTS idx_assets_ws_seen ON assets(workspace_id, seen_at)') } catch {}
+
   // Drama indexes
   try { raw.exec('CREATE INDEX IF NOT EXISTS idx_drama_characters_proj ON drama_characters(project_id)') } catch {}
   try { raw.exec('CREATE INDEX IF NOT EXISTS idx_drama_scenarios_proj ON drama_scenarios(project_id)') } catch {}

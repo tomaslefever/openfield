@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises'
 import * as syncFs from 'fs'
 import * as path from 'path'
-import type { MachgenTaskInput, MachgenSubmitResponse, MachgenTaskStatusResponse, MachgenAccountResponse, MachgenUploadResponse } from './types'
+import type { MachgenTaskInput, MachgenSubmitResponse, MachgenTaskStatusResponse, MachgenAccountResponse, MachgenUploadResponse, MachgenApiModel } from './types'
 
 export class MachgenApiClient {
   private apiKey: string
@@ -131,6 +131,12 @@ export class MachgenApiClient {
     }
 
     return `@input/${res.artifact_path}`
+  }
+
+  /** Models the account can use, with the exact sizes, ratios and durations per task type */
+  async listModels(kind?: 'image' | 'video' | 'audio' | 'both'): Promise<MachgenApiModel[]> {
+    const res = await this.request<{ models?: MachgenApiModel[] }>(`/api/v0/models${kind ? `?kind=${kind}` : ''}`)
+    return Array.isArray(res?.models) ? res.models : []
   }
 
   async getAccount(): Promise<MachgenAccountResponse> {

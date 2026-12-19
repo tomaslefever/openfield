@@ -120,6 +120,8 @@ export type ApimartRequestBuilder =
   | 'gpt-image-2.6'
   // Video
   | 'kling-v4'
+  | 'kling-v4.5-preview'
+  | 'muse-video'
   | 'vidu-q4'
   | 'veo-official'
   | 'minimax-h3'
@@ -138,6 +140,7 @@ export type ApimartRequestBuilder =
   | 'vidu-q3'
   | 'grok-video'
   | 'pixverse-v6'
+  | 'pixverse-v7'
   | 'gemini-omni'
   // Audio
   | 'flowmusic'

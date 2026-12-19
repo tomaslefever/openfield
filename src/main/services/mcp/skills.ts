@@ -13,7 +13,7 @@ import { type McpTool, ToolInputError, ToolContent, READ_ONLY, str, num, optStr 
  * vocabulary onto Openfield's models and tools.
  */
 
-export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator', 'storyboard'] as const
+export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator', 'storyboard', 'explainer-video'] as const
 export type SkillId = (typeof SKILL_IDS)[number]
 
 const SKILL_TITLES: Record<SkillId, string> = {
@@ -22,7 +22,62 @@ const SKILL_TITLES: Record<SkillId, string> = {
   'ugc-reel-creator': 'UGC Reel Creator',
   'avatar-creator': 'Avatar Creator',
   storyboard: 'Storyboard',
+  'explainer-video': 'Explainer Video (code-drawn motion graphics)',
 }
+
+/**
+ * Engine of the explainer-video skill (github.com/doorlessai/explainer-video, MIT). It is not
+ * bundled: the skill installs it once in the user's cache. Commands below were tested on
+ * Windows 11 on 2026-12-15 (engine commit 94d8889).
+ */
+const EXPLAINER_NOTES = [
+  '## Openfield notes (read first)',
+  '',
+  'The skill below is the engine author\'s method, kept verbatim. These notes say how to run it from Openfield and override it where they differ.',
+  '',
+  '### When to use it',
+  '- Explainers, data stories, maps, diagrams, product or app launches, kinetic type and motion graphics, in 16:9 or 9:16. Everything is drawn in code (HTML + Canvas + Three.js) and rendered locally, so it costs USD 0 in generation: no cost confirmation is needed, only render time.',
+  '- Not for photoreal people, places or products: those go through generate (see the storyboard, ugc-reel-creator and avatar-creator skills). Both can meet on the timeline: render the explainer, import it and cut it with generated clips.',
+  '- The styles are named after YouTube channels as a visual reference only. Never put a channel\'s name, logo or branding in a delivery, and do not present the piece as theirs.',
+  '',
+  '### Engine setup (once per machine, PowerShell)',
+  'EXPLAINER_ROOT is `$env:USERPROFILE\\.cache\\doorlessai\\explainer-video`. If it has no `core\\runtime\\stage.js`, tell the user you will download the engine (about 220 MB, MIT) and install its dependencies, then:',
+  '```powershell',
+  '$E = "$env:USERPROFILE\\.cache\\doorlessai\\explainer-video"',
+  'git clone --depth 1 https://github.com/doorlessai/explainer-video.git $E',
+  'npm --prefix $E install',
+  'python -m venv "$E\\.venv"',
+  '& "$E\\.venv\\Scripts\\python.exe" -m pip install numpy scipy pillow edge-tts',
+  '# The engine calls "python3", "ffmpeg" and "ffprobe" by name: put all three in one folder.',
+  'Copy-Item "$E\\.venv\\Scripts\\python.exe" "$E\\.venv\\Scripts\\python3.exe"',
+  'Copy-Item "$env:LOCALAPPDATA\\Programs\\openfield\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe" "$E\\.venv\\Scripts\\"',
+  '```',
+  '- Pillow is needed by the QA step although the skill does not list it.',
+  '- On Windows `python3` is a Microsoft Store alias that fails: that is why python.exe is copied as python3.exe inside the venv.',
+  '- ffprobe does not ship with Openfield. If `ffprobe -version` fails, ask the user to install FFmpeg (`winget install --id Gyan.FFmpeg -e`) or to give you an ffprobe.exe to copy into `$E\\.venv\\Scripts`. Without ffprobe, tts_align.py does not fail: it silently writes a voiceless track and reports `"engine": "offline-fallback"`. Check that field every time.',
+  '- Chrome or Edge must be installed (the renderer finds them; CHROME_PATH overrides).',
+  '- Before every run in a new shell: `$env:PATH = "$E\\.venv\\Scripts;$env:PATH"`.',
+  '',
+  '### Running it on Windows (overrides Steps 4 and 5)',
+  '`node core/build-film.mjs …`, `node core/render/readcheck.mjs …` and `node core/render/render-video.mjs …` do NOTHING on Windows: they exit 0 with no output, because their entry check compares against a POSIX file:// URL. Import their functions instead, from EXPLAINER_ROOT:',
+  '```powershell',
+  'node --input-type=module -e "import {pathToFileURL as u} from \'node:url\'; const m = await import(u(process.cwd()+\'/core/build-film.mjs\').href); console.log(JSON.stringify(await m.buildCompleteFilm({ target: process.argv[1], aspect: \'16:9\', fps: 30, outMp4: process.argv[2], withVoice: false })))" "<project folder or style id>" "<out.mp4>"',
+  '```',
+  '- `core/render/readcheck.mjs` exports `runReadcheck({ target, aspects: [\'16:9\', \'9:16\'], samples: 6 })` (the QA gate; buildCompleteFilm also runs it unless skipQa). `core/render/render-video.mjs` exports `renderExplainer({ target, aspect, fps, duration, outMp4, audioPath })`; without audioPath the MP4 is silent.',
+  '- target is a style id (renders its demo) or a project folder holding index.html. Keep each project in its own folder (the production\'s folder when there is one), never inside the engine.',
+  '- Render time measured: a 24 s 1080p film took 3.5 min with QA and voice; 8 s took 24 s without QA. Tell the user before long renders.',
+  '',
+  '### Voice in Spanish (or any language but English and Chinese)',
+  'buildCompleteFilm reads the narration with tts_align.py but cannot pick the voice: for any lang other than en / zh it uses the English voice. For Spanish render the picture with withVoice: false and make the voice one of these ways:',
+  '1. Free: `python3 core/audio/tts_align.py --script-file narration.txt --lang es --voice es-CL-LorenzoNeural --out-wav voice.wav --out-json captions.json --out-srt captions.srt` (other edge-tts voices: es-CL-CatalinaNeural, es-MX-…, es-ES-…). captions.json has word timings for the scene windows and drawCaptions.',
+  '2. Studio voice: voice_generate, cloned_voice_generate or seed_audio_generate in Openfield (the user\'s production panel may fix the voice model: follow it), then audio_transcribe for word timings and write them to captions.json as [{ start, end, text }].',
+  'Write the voice first and time the scenes to it. Then either mix in the engine (`python3 core/audio/mix_master.py --duration <s> --bgm <bed> --events-json events.json --voice voice.wav --out mix.wav`, then renderExplainer with audioPath: "mix.wav"), or render silent and put voice, music and ducking on an Openfield timeline (timeline_add_clips, timeline_autoducking, timeline_add_captions). On-screen text goes in the user\'s language.',
+  '',
+  '### Into Openfield',
+  '- import_asset the MP4 (and its poster) into the active workspace and tag it with update_assets ("explainer,<project>"); cut, caption and export with the timeline_* tools.',
+  '- Extract two or three frames with ffmpeg and look at them before delivering, as Step 5 says.',
+  '- When a production panel is connected (Kanvid MCP), read its documentation first (listar_documentacion): its edit types, review steps and naming apply to these pieces too. A first version with still frames and temporary voice is a draft; register each render as a version there.',
+].join('\n')
 
 const IDEA_BANK_HEADING = 'Idea bank'
 
@@ -49,6 +104,7 @@ export const CHARACTER_VIDEO_RULES = [
 ].join('\n')
 
 const OPENFIELD_NOTES: Record<SkillId, string> = {
+  'explainer-video': EXPLAINER_NOTES,
   'short-drama-screenwriter': [
     '## Openfield notes (read first)',
     '',
@@ -98,7 +154,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '',
     '- This skill is written for Openfield and owns the creative direction of a storyboard: thread, motifs, look, shot list and frames. It comes in two parts: the method every style shares, and one style (get_skill with style: "cinematic", …) that adds the look, the lens and shot language, how things move and the prompt-library entries to open. Agree on the style with the user first; with no style, get_skill returns the method and the list of styles.',
     '- Tools: search_prompt_library / get_library_prompt, generate, wait_for_tasks (preview: true to let the user choose), recreate_generation, update_assets (tags), create_storyboard / create_scenes / generate_scene_image (optional board inside Openfield), timeline_* (animatic).',
-    '- Models by level (the skill\'s TWO LEVELS): a QUICK storyboard is made with "Nano-Banana-2.1" (provider "machgen"), 1K, one generation per shot or one board image per scene: fast and cheap, for discussing the idea. An ADVANCED storyboard is made with the newest Seedream available, today "Seedream 5.5 (APIMart)" (model id "seedream-5-5", provider "apimart", 1K / 1.5K / 2K, up to 10 reference images per frame): compose at 1K, then redo the approved frames at 2K, which is the version used as a video reference. Check get_service_models for a newer Seedream before starting and use it if there is one; if the user asks for another model, use theirs. Before writing prompts, search_prompt_library with the model you will use (model "seedream" brings its own templates, e.g. "of:img-seedream-series" for a consistent sequence).',
+    '- Models by level (the skill\'s TWO LEVELS): a QUICK storyboard is made with "Nano-Banana-2.1" (provider "machgen"), 1K, one generation per shot or one board image per scene: fast and cheap, for discussing the idea. An ADVANCED storyboard is made with the newest Seedream available, today Seedream 5.5, up to 10 reference images per frame. Prefer "Seedream 5.5" on KIE (model id "seedream/5-5-text-to-image", provider "kie"; 1K / 1.5K / 2K / 3K, where 3K is 3840×2160 at 16:9 and needs a fixed aspect ratio): compose at 1K, then redo the approved frames at 3K, which is the version used as a video reference. "Seedream 5.5 (APIMart)" (model id "seedream-5-5", provider "apimart") tops out at 2K: use it when the user has no KIE balance or asks for it. Check get_service_models for a newer Seedream before starting and use it if there is one; if the user asks for another model, use theirs. Before writing prompts, search_prompt_library with the model you will use (model "seedream" brings its own templates, e.g. "of:img-seedream-series" for a consistent sequence).',
     '- Character sheets keep the layout and model of the rules below at both levels. Tag every reference with update_assets ("<name>,character-sheet", "<name>,location", "look-pilot", "frame,<scene>.<shot>"), and tag quick frames "storyboard-quick" so they are not mistaken for video references.',
     '- Video: confirm the model with costs first, attach the approved frame as a reference next to the sheets and location, and offer draft mode on Seedance 2.5 before any 1080p take. Every Seedance prompt is written with get_skill("seedance-2-5-prompt-writer").',
     '- Where the documents live: when a production panel is connected (Kanvid MCP: leer_guia, guardar_documento), the shot list and the storyboard are saved there in ITS format: read leer_guia("lista-de-planos") for the file layout, names and approval step, and export each approved frame so it can be attached to the production card. Without a panel, keep the shot list as a Markdown file in the project folder.',
@@ -298,8 +354,8 @@ export function getSkillTools(): McpTool[] {
       name: 'get_skill',
       title: 'Get writing skill',
       description:
-        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs) and "storyboard" (an approved script becomes a directed piece: narrative thread, visual motifs, look and fidelity blocks, shot list with size, camera, generation mode, risk and plan B, transitions, reference plan, look pilot frame, frame batches, animatic, at two levels: quick boards with Nano-Banana 2.1 and advanced ones with the newest Seedream; pass `style` for the look, e.g. "cinematic" with its lens and camera emulation). ' +
-        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video the avatar creator before any avatar, talking head or lip-sync piece, and the storyboard skill, with the style the user wants, before turning a script into a shot list, storyboard frames or keyframes. section returns only the sections whose heading contains that text.',
+        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs) and "storyboard" (an approved script becomes a directed piece: narrative thread, visual motifs, look and fidelity blocks, shot list with size, camera, generation mode, risk and plan B, transitions, reference plan, look pilot frame, frame batches, animatic, at two levels: quick boards with Nano-Banana 2.1 and advanced ones with the newest Seedream; pass `style` for the look, e.g. "cinematic" with its lens and camera emulation) and "explainer-video" (explainers, data stories, maps, diagrams, launches and motion graphics drawn in code with a local engine of 132 styles, 16:9 or 9:16, voice, captions and -14 LUFS mix, USD 0 in generation: engine setup on Windows, scene authoring, readcheck QA, render, Spanish voice and import into Openfield). ' +
+        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video the avatar creator before any avatar, talking head or lip-sync piece, and the storyboard skill, with the style the user wants, before turning a script into a shot list, storyboard frames or keyframes. Read the explainer-video skill before making an explainer or motion-graphics piece drawn in code. section returns only the sections whose heading contains that text.',
       inputSchema: {
         type: 'object',
         properties: {

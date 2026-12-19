@@ -65,9 +65,9 @@ export interface MachgenTaskInput {
   video_config?: MachgenVideoConfig | null
   image_config?: MachgenImageConfig | null
   upscale_config?: MachgenUpscaleConfig | null
-  /** Seedance 2.5 only: render a 480p sample */
+  /** Draft-capable models (Seedance 2.5, Kling 4.5 Preview): render a 480p sample */
   draft?: boolean
-  /** Seedance 2.5 only: render the 1080p final of this completed draft (MachGen task id) */
+  /** Draft-capable models: render the 1080p final of this completed draft (MachGen task id) */
   draft_source_task_id?: string
 }
 
@@ -113,6 +113,15 @@ export interface MachgenUploadResponse {
   frame_count?: number | null
 }
 
+/** One entry of `GET /api/v0/models` (the models the account can use) */
+export interface MachgenApiModel {
+  model: string
+  aliases?: string[]
+  kind?: string
+  surfaces?: { task_type: string; sizes?: any[]; [key: string]: any }[]
+  [key: string]: any
+}
+
 export interface MachgenAccountResponse {
   account_id: string
   balance_micros: number
@@ -130,6 +139,27 @@ export interface MachgenModelDef {
   supportsT2V?: boolean
   supportsI2V?: boolean
   supportsEndFrame?: boolean
+  /** I2V accepts an end frame alone (`keyframe_indices: [-1]`) */
+  supportsLoneEndFrame?: boolean
+  /**
+   * Draft-to-final flow: `draft: true` renders a 480p sample and a later request with
+   * `draft_source_task_id` renders its 1080p final (billed separately at the 1080p rate)
+   */
+  supportsDraft?: boolean
+  /** 480p only exists as a draft: a 480p request is sent with `draft: true` */
+  draftOnly480p?: boolean
+  /** The docs only list height, duration_secs and aspect_ratio: fps, audio and sampler fields are sent as null */
+  bareVideoConfig?: boolean
+  /** Billed seconds are the delivered length rounded up to whole seconds */
+  billsWholeSeconds?: boolean
+  /** Input video is billed at the output rate, each clip rounded up to a whole second */
+  inputVideoSameRate?: boolean
+  /** Reference limits for R2V / I2I, checked before submitting */
+  maxImageRefs?: number
+  maxVideoRefs?: number
+  maxAudioRefs?: number
+  /** The size list is per account: read from `GET /api/v0/models` (`surfaces[].sizes`), `allowedSizes` is the fallback */
+  sizesFromApi?: boolean
   supportsR2V?: boolean
   supportsUpscale?: boolean
   /** Topaz upscale engines accepted by this model */
