@@ -13,7 +13,7 @@ import { ImageLibraryPicker } from './ImageLibraryPicker'
 import {
   IMAGE_MODELS, VIDEO_MODELS, AUDIO_MODELS, PIXVERSE_T2V_PRICES, PIXVERSE_REF_PRICES,
   calcCost, calcVideoCost, type ModelPricing, cleanModelName, findModelById, SEEDANCE_DRAFT_RES,
-  pVideo2Variant, isHappyWanModel,
+  pVideo2Variant, isHappyWanModel, isPixverseV7Model,
 } from '../lib/models'
 import { useProvidersStore, isModelConfigured, PROVIDER_DEFS, hasAnyConfiguredProvider, type ProviderId } from '../stores/providers-store'
 import { srcUrl } from '../services/file-url'
@@ -939,13 +939,21 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isMinimaxH3 = !!(currentModel.t2vId?.startsWith('minimax-h3/') || currentModel.i2vId?.startsWith('minimax-h3/'))
   const isFlux3Max = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3-max/')
   const isFalFlux31Video = !!currentModel.t2vId?.startsWith('blackforestlabs/flux-3.1/')
-  const isFalSeedance25 = !!currentModel.t2vId?.startsWith('bytedance/seedance-2.5/us/')
+  // fal Seedance 2.5 (US-hosted), Seedance 2.6 and MAGI-2 share one routing rule (see getActiveModelId)
+  const isFalSeedance25 = ['bytedance/seedance-2.5/us/', 'bytedance/seedance-2.6/', 'sand-ai/magi-2/'].some(p => currentModel.t2vId?.startsWith(p))
   const isFalWan3 = currentModel.provider === 'fal' && !!currentModel.t2vId?.startsWith('alibaba/wan-3.0/')
   // HappyWan (Wan 4.0) on any provider; on fal it has one endpoint per mode
   const isHappyWan = mode === 'video' && isHappyWanModel(currentModel)
   const isFalHappyWan = isHappyWan && currentModel.provider === 'fal'
   // Kling 4.0 on KIE and fal: separate keyframe/image and reference endpoints behind one model
   const isKling4Routed = !!(currentModel.t2vId?.startsWith('kling-4.0/') || currentModel.t2vId?.startsWith('kling/v4/'))
+  // Kling 4.5 Preview on fal and KIE: FF/LF or an image → image-to-video (start and/or end frame), else text
+  const isFalKling45 = !!(currentModel.t2vId?.startsWith('kling/v4.5-preview/') || currentModel.t2vId?.startsWith('kling-4.5-preview/'))
+  // PixVerse V7 on any provider (KIE and fal have one endpoint per mode; APIMart and Replicate one
+  // model): FF → image-to-video; any image, video or audio → references; else text. Audio is free.
+  const isPixverseV7 = mode === 'video' && isPixverseV7Model(currentModel)
+  // Muse Video 2 on fal: one endpoint per mode; the Edit and Extend entries have a single endpoint
+  const isFalMuseVideo2 = !!currentModel.t2vId?.startsWith('meta/muse-video-2/')
   // Vidu Q4 on KIE: no text-to-video; FF or one image → image-to-video, 2+ images or audio → references
   const isKieViduQ4 = !!currentModel.i2vId?.startsWith('vidu-q4/')
   // Kling AI official models with an Omni endpoint (Kling 4.0 Flash): first frame or one image →
@@ -1045,6 +1053,19 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (imageBase64 || hasImageRef || imageRefEntries.some(e => e.base64)) return 'pixverse-v6/reference-to-video'
       return 'pixverse-v6/text-to-video'
     }
+    if (isPixverseV7) {
+      // References win (a first frame joins them as image1); FF alone → image-to-video; else text
+      if (imageBase64 || hasImageRef || hasVideoRef || refs.length > 0 || imageRefEntries.some(e => e.base64)) return currentModel.refId || ''
+      if (firstFrameBase64 || firstFrameUrl) return currentModel.fflfId || ''
+      return currentModel.t2vId || ''
+    }
+    if (isFalMuseVideo2) {
+      if (currentModel.t2vId === currentModel.refId) return currentModel.t2vId || ''
+      // Any image or audio → references (a first frame joins them); FF alone → image-to-video; else text
+      if (imageBase64 || hasImageRef || refs.length > 0 || imageRefEntries.some(e => e.base64)) return currentModel.refId || ''
+      if (firstFrameBase64 || firstFrameUrl) return currentModel.fflfId || ''
+      return currentModel.t2vId || ''
+    }
     if (isPVideo2Pro) {
       // References win (start/end frames combine with them there); FF/LF alone or text -> base model
       return pVideo2ProRef ? (currentModel.refId || '') : (currentModel.t2vId || '')
@@ -1079,7 +1100,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       return currentModel.i2vId || ''
     }
     if (isFalSeedance25) {
-      // fal Seedance 2.5: FF/LF → image-to-video; any image, video or audio → references; else text
+      // fal Seedance 2.5 / 2.6 and MAGI-2: FF/LF → image-to-video; any image, video or audio → references; else text
       if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
       if (imageBase64 || hasImageRef || hasVideoRef || refs.length > 0 || imageRefEntries.some(e => e.base64)) return currentModel.refId || ''
       return currentModel.t2vId || ''
@@ -1094,6 +1115,11 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     }
     if (isFalWan3) {
       // fal Wan 3.0: FF/LF or an image → image-to-video (start frame), else text-to-video
+      if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
+      if (imageBase64 || hasImageRef || imageRefEntries.some(e => e.base64)) return currentModel.i2vId || ''
+      return currentModel.t2vId || ''
+    }
+    if (isFalKling45) {
       if (firstFrameBase64 || lastFrameBase64) return currentModel.fflfId || ''
       if (imageBase64 || hasImageRef || imageRefEntries.some(e => e.base64)) return currentModel.i2vId || ''
       return currentModel.t2vId || ''
@@ -1214,9 +1240,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   const isPruna = currentModel.provider === 'pruna'
   const isReplicateAvatar = currentModel.t2vId === 'prunaai/p-video-avatar' || currentModel.t2vId === 'prunaai/p-video-2-pro-avatar' || currentModel.t2vId === 'pruna/p-video-2-pro-avatar'
   // Replicate models whose queue builder takes every image (refs/keyframes), a duration or a sound toggle
-  const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3'])
-  const REPLICATE_TIMED = new Set(['kwaivgi/kling-v3-video', 'kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'google/veo-3.1-lite', 'google/veo-3.1-fast'])
-  const REPLICATE_SOUND = new Set(['kwaivgi/kling-v3-video', 'google/veo-3.1-fast'])
+  const REPLICATE_ALL_IMAGES = new Set(['kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.6-sunburst', 'black-forest-labs/flux-3-image', 'black-forest-labs/flux-3.1-image', 'replicate/black-forest-labs/flux-3.1-image-fast', 'ideogram-ai/ideogram-4-5', 'ideogram-ai/ideogram-4-5-precise-edit', 'krea/krea-3', 'pixverse/pixverse-v7', 'replicate/bytedance/seedance-2.6', 'replicate/bytedance/seedance-2.6-flash'])
+  const REPLICATE_TIMED = new Set(['kwaivgi/kling-v3-video', 'kwaivgi/kling-v4.0', 'replicate/minimax/h3-lite', 'replicate/minimax/h3-highspeed', 'google/veo-3.1-lite', 'google/veo-3.1-fast', 'pixverse/pixverse-v7', 'kwaivgi/kling-v4.5-preview', 'replicate/bytedance/seedance-2.6', 'replicate/bytedance/seedance-2.6-flash'])
+  const REPLICATE_SOUND = new Set(['kwaivgi/kling-v3-video', 'google/veo-3.1-fast', 'pixverse/pixverse-v7', 'replicate/bytedance/seedance-2.6', 'replicate/bytedance/seedance-2.6-flash'])
   const replicateBaseId = (mode === 'image' ? currentModel.t2iId : currentModel.t2vId) || ''
   const replicateAllImages = isReplicate && REPLICATE_ALL_IMAGES.has(replicateBaseId)
   const replicateTimed = isReplicate && REPLICATE_TIMED.has(replicateBaseId)
@@ -1228,7 +1254,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   // Seedance 2.5 (MachGen) image-to-video keeps the frame's own framing: the API only accepts 'adaptive'.
   // Same on APIMart, unless a video/audio ref turns the frames into reference images.
   const isApimartSeedance25 = mode === 'video' && currentModel.t2vId === 'apimart/seedance-2-5'
-  const isSeedance25FrameLocked = (isMachgenSeedance25 || (isApimartSeedance25 && !refs.some(r => r.mime.startsWith('video/') || r.mime.startsWith('audio/'))))
+  // Seedance 2.6 on APIMart has the same first/last-frame rule (and no draft mode)
+  const isApimartSeedance26 = mode === 'video' && currentModel.t2vId === 'apimart/seedance-2-6'
+  const isSeedance25FrameLocked = (isMachgenSeedance25 || ((isApimartSeedance25 || isApimartSeedance26) && !refs.some(r => r.mime.startsWith('video/') || r.mime.startsWith('audio/'))))
     && isFFLF && !!(firstFrameBase64 || firstFrameUrl || lastFrameBase64 || lastFrameUrl)
   // Topaz upscalers (MachGen): only the source media and the engine matter. Aspect ratio, enhance,
   // FF, sound and camera do not apply; video ones also take no resolution (output height is fixed)
@@ -1247,7 +1275,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }, [refs, currentModel.maxVideoRefs, currentModel.name])
   // "Draft 480p" in the resolution menu: a 480p sample; the 1080p final is generated later from the asset
   // KIE Seedance 2.5 offers the same draft (bytedance/seedance-2-5 with draft: true)
-  const isSeedanceDraftRes = (isMachgenSeedance25 || isApimartSeedance25 || (mode === 'video' && currentModel.t2vId === 'bytedance/seedance-2-5')) && resolution === SEEDANCE_DRAFT_RES
+  // Kling 4.5 Preview (MachGen) has the same draft → 1080p final flow
+  const isMachgenKling45 = isMachgen && mode === 'video' && !!currentModel.t2vId?.startsWith('machgen/Kling-v4.5-preview/')
+  const isSeedanceDraftRes = (isMachgenSeedance25 || isMachgenKling45 || isApimartSeedance25 || (mode === 'video' && currentModel.t2vId === 'bytedance/seedance-2-5')) && resolution === SEEDANCE_DRAFT_RES
   const isMachgenWan = isMachgen && !!currentModel.t2vId?.includes('Wan2.2-A14B')
   // FPS selector only when the model really offers more than one frame rate
   const fpsChoices = currentModel.fpsOptions || []
@@ -1291,9 +1321,9 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
 
   useEffect(() => {
     if (currentModel.fpsOptions?.length) setFps(currentModel.fpsOptions[0])
-    // MachGen and HappyWan generate native audio at no extra cost: on by default
-    if (isMachgen || isHappyWan) setSoundEnabled(true)
-  }, [isMachgen, isHappyWan, currentModel.name, currentModel.fpsOptions])
+    // MachGen, HappyWan and PixVerse V7 generate native audio at no extra cost: on by default
+    if (isMachgen || isHappyWan || isPixverseV7) setSoundEnabled(true)
+  }, [isMachgen, isHappyWan, isPixverseV7, currentModel.name, currentModel.fpsOptions])
 
   // Reset parameters when switching Higgsfield models
   useEffect(() => {
@@ -1919,7 +1949,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (params.sound != null) setSoundEnabled(params.sound)
       if (params.instrumental != null) setInstrumental(!!params.instrumental)
       if (params.draft != null) setPVideoDraft(params.draft)
-      if (params.draft && /Seedance-2.5|seedance-2-5/.test(String(params.model || ''))) setResolution(SEEDANCE_DRAFT_RES)
+      if (params.draft && /Seedance-2.5|seedance-2-5|Kling-v4.5-preview/.test(String(params.model || ''))) setResolution(SEEDANCE_DRAFT_RES)
       if (params.voice) setReplicateVoice(params.voice)
       if (params.enhancePrompt != null) {
         setMachgenEnhancePrompt(params.enhancePrompt)
@@ -2072,7 +2102,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     lastFrameRef.current = null
     setMultiShots(false)
     setMultiPrompt([])
-    setSoundEnabled(isMachgen || isHappyWan)
+    setSoundEnabled(isMachgen || isHappyWan || isPixverseV7)
     setShowRefsModal(false)
     setImageRefEntries([])
   }
@@ -3345,7 +3375,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   Multi-shot
                 </button>
               )}
-              {(isKling || isSeedance || isPixverseV6 || isPixverseV6Max || isWan3 || isFalWan3 || isHappyWan || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
+              {(isKling || isSeedance || isPixverseV6 || isPixverseV6Max || isPixverseV7 || isWan3 || isFalWan3 || isHappyWan || isHiggsfield || isMachgen) && mode === 'video' && !isTopaz && !isMotionTransfer && (
                 <button onClick={() => setSoundEnabled(!soundEnabled)}
                   title={soundEnabled ? 'Sonido / Audio activado' : 'Sonido / Audio desactivado'}
                   className={`flex items-center justify-center h-7 px-2.5 py-1 rounded-pill text-[11px] font-medium border transition-all shadow-sm ${

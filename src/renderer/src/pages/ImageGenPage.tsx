@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo, memo } from 'react'
+import { startNativeAssetDrag } from '@/lib/native-drag'
 import { Coins, Loader, AlertCircle, Copy, Check, Cloud, CheckSquare, Square, Search, X, Star, Box, Clapperboard, Eraser, ImageIcon, Clock, Layers as LayersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAppStore } from '../stores/app-store'
@@ -62,6 +63,9 @@ const MODEL_NAMES: Record<string, string> = {
   'nano-banana-2': 'Nano Banana 2',
   'nano-banana-2-1': 'Nano Banana 2.1',
   'nano-banana-3': 'Nano Banana 3',
+  'nano-banana-3-upscale': 'Nano Banana 3 Upscale',
+  'seedream/5-5-text-to-image': 'Seedream 5.5',
+  'seedream/5-5-image-to-image': 'Seedream 5.5 I2I',
   'seedream/5-pro-text-to-image': 'Seedream 5 Pro',
   'seedream/5-pro-image-to-image': 'Seedream 5 Pro I2I',
   'seedream-5-pro-text-to-image': 'Seedream 5 Pro',
@@ -76,6 +80,8 @@ const MODEL_NAMES: Record<string, string> = {
   'replicate/google/nano-banana-2.1': 'Nano Banana 2.1',
   'google/nano-banana-3': 'Nano Banana 3',
   'google/nano-banana-3/edit': 'Nano Banana 3 Edit',
+  'meta/muse-image-2': 'Muse Image 2',
+  'meta/muse-image-2/edit': 'Muse Image 2 Edit',
   'replicate/google/nano-banana-3': 'Nano Banana 3',
   'fal-ai/nano-banana-pro': 'Nano Banana Pro',
   'fal-ai/nano-banana-pro/edit': 'Nano Banana Pro Edit',
@@ -125,16 +131,20 @@ const AssetCard = memo(function AssetCard({
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 250px' }}
       draggable={!isError && !!src}
       onDragStart={(e) => {
-        setIsDragging(true)
-        dragStartedRef.current = true
         if (onDragStart) {
           onDragStart(e, asset)
+          // A native file drag took over: no in-app drag state, no dragend
+          if (e.defaultPrevented) return
+        } else if (startNativeAssetDrag(e, [asset])) {
+          return
         } else {
           e.dataTransfer.setData('application/x-openfield-asset', JSON.stringify(asset))
           e.dataTransfer.setData('application/x-openfield-assets', JSON.stringify([asset]))
           e.dataTransfer.setData('text/plain', asset.id)
           e.dataTransfer.effectAllowed = 'copy'
         }
+        setIsDragging(true)
+        dragStartedRef.current = true
       }}
       onDragEnd={() => {
         setIsDragging(false)
@@ -518,6 +528,7 @@ export function ImageGenPage() {
     const draggedAssets = isSelected && selectedIds.size > 1
       ? assets.filter((a: any) => selectedIds.has(a.id))
       : [asset]
+    if (startNativeAssetDrag(e, draggedAssets)) return
     e.dataTransfer.setData('application/x-openfield-assets', JSON.stringify(draggedAssets))
     e.dataTransfer.setData('application/x-openfield-asset', JSON.stringify(asset))
     e.dataTransfer.setData('text/plain', asset.id)

@@ -13,6 +13,7 @@ import { registerRecoverableProvider, readApiKey, RemoteJobFailedError, forgetFa
 import { resolveAssetFileForUpload, prepareUploadFile } from './asset-file'
 import { updateDraftAssetFlags, releaseDraftOfFinal } from './draft-final'
 import { SEED_AUDIO_LANGUAGES, SEED_AUDIO_MAX_PROMPT, SEED_AUDIO_MAX_REFERENCE_AUDIOS, normalizeSeedAudioLanguage } from './kie/seed-audio'
+import { pixverseV7Prompt } from './pixverse-v7'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -732,6 +733,106 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         }
       }
 
+      case 'kling-v4.5-preview': {
+        // docs.apimart.ai/en/api-reference/videos/kling-v4.5-preview/generation: text-to-video or
+        // first / first+last frame. No references, edit, extend, seed or audio switch (the
+        // output always has audio). The prompt is required in every mode.
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('Kling 4.5 Preview necesita un prompt (también con fotogramas).')
+        if (media.videos.length > 0 || media.audios.length > 0) {
+          throw new Error('Kling 4.5 Preview no admite videos ni audios de referencia: solo texto o primer/último fotograma.')
+        }
+        if (media.lastFrame && !media.firstFrame) throw new Error('Kling 4.5 Preview: el último fotograma necesita también un primer fotograma.')
+        // Like Kling V4: one image and nothing else is a first frame (image-to-video)
+        const singleImage = !media.hasExplicitFirst && !media.hasExplicitLast && media.images.length === 1
+        const first = media.firstFrame || (singleImage ? media.images[0] : null)
+        if (media.images.length > (singleImage ? 1 : 0)) {
+          throw new Error('Kling 4.5 Preview no admite imágenes de referencia: usa una imagen como primer fotograma, o primer y último fotograma.')
+        }
+        const common = {
+          model: apiModel,
+          prompt,
+          duration: clampInt(payload?.duration, 3, 45, 5),
+          // Only 480p and 1080p exist; anything else is a 400
+          resolution: resStr.includes('480') ? '480p' : '1080p',
+        }
+        if (first) {
+          // No aspect_ratio: image-to-video follows the first frame
+          return {
+            ...common,
+            image_with_roles: [
+              { url: first, role: 'first_frame' },
+              ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
+            ],
+          }
+        }
+        return { ...common, aspect_ratio: (modelDef.aspectRatios || []).includes(aspect) ? aspect : '16:9' }
+      }
+
+      case 'muse-video': {
+        // docs.apimart.ai/en/api-reference/videos/muse-video-ext/generation: always 720p, 4-30 s
+        // (default 10), n = 1. Attached images are references (generation_type "reference":
+        // without it the first image would become the opening frame); only the FF/LF toggle
+        // sends first_frame_image / last_frame_image. Edit / extend come from the renderer id
+        // suffix. At most 10 attachments, frames included. No seed or negative prompt.
+        const media = await this.collectMedia(payload)
+        if (!prompt) throw new Error('Muse Video 2.0 necesita un prompt.')
+        const isEdit = modeSuffix === 'edit'
+        const isExtend = modeSuffix === 'extend'
+        if ((isEdit || isExtend) && media.videos.length === 0) {
+          throw new Error(`Muse Video 2.0 ${isEdit ? 'Edit' : 'Extend'} necesita un video de origen.`)
+        }
+        if (media.lastFrame && !media.firstFrame) throw new Error('Muse Video 2.0: el último fotograma necesita también un primer fotograma.')
+        const frameCount = (media.firstFrame ? 1 : 0) + (media.lastFrame ? 1 : 0)
+        const refCount = media.images.length + media.videos.length + media.audios.length
+        if (frameCount + refCount > 10) {
+          throw new Error('Muse Video 2.0 admite como máximo 10 archivos por solicitud (fotogramas, imágenes, videos y audios).')
+        }
+        const allowed = modelDef.aspectRatios || []
+        const fixedAspect = aspect !== 'auto' && allowed.includes(aspect) ? aspect : null
+        const common = {
+          model: apiModel,
+          prompt: retagPrompt(prompt, { image: (n) => `@Image${n}`, video: (n) => `@Video${n}`, audio: (n) => `@Audio${n}` }),
+          duration: clampInt(payload?.duration, 4, 30, 10),
+          resolution: '720p',
+          generate_audio: wantsAudio(payload, true),
+        }
+        const refs = {
+          ...(media.images.length > 0 ? { image_urls: media.images } : {}),
+          ...(media.videos.length > 0 ? { video_urls: media.videos } : {}),
+          ...(media.audios.length > 0 ? { audio_urls: media.audios } : {}),
+        }
+
+        if (isEdit || isExtend) {
+          // The source video sets the frame, so no aspect_ratio. Extend returns only the new
+          // clip, `duration` being its length.
+          return {
+            ...common,
+            generation_type: modeSuffix,
+            ...refs,
+            ...(media.firstFrame ? { first_frame_image: media.firstFrame } : {}),
+            ...(media.lastFrame ? { last_frame_image: media.lastFrame } : {}),
+          }
+        }
+        if (media.firstFrame) {
+          return {
+            ...common,
+            // Frames alone name their mode; with other media the mode is left to the API
+            ...(refCount === 0 ? { generation_type: media.lastFrame ? 'first_last' : 'first_frame' } : {}),
+            first_frame_image: media.firstFrame,
+            ...(media.lastFrame ? { last_frame_image: media.lastFrame } : {}),
+            ...refs,
+            // Omitted = follow the frame
+            ...(fixedAspect ? { aspect_ratio: fixedAspect } : {}),
+          }
+        }
+        if (refCount > 0) {
+          return { ...common, generation_type: 'reference', ...refs, aspect_ratio: fixedAspect || 'auto' }
+        }
+        // Text only: "auto" means 16:9 there
+        return { ...common, aspect_ratio: fixedAspect || '16:9' }
+      }
+
       case 'vidu-q4': {
         // docs.apimart.ai/en/api-reference/videos/vidu-q4-preview/generation
         const media = await this.collectMedia(payload)
@@ -823,6 +924,13 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         // references; only the FF/LF toggle sends first_frame / last_frame. The task type
         // (t2v / reference / first-last frame / edit / extend) is inferred upstream unless the
         // renderer id carries /edit or /extend.
+        // Seedance 2.6 (docs.apimart.ai/en/api-reference/videos/seedance-2-6/generation) takes the
+        // same request, without draft mode or 480p.
+        const is26 = apiModel === 'seedance-2-6'
+        const sd = is26 ? 'Seedance 2.6' : 'Seedance 2.5'
+        if (is26 && (payload?.draft === true || payload?.draftSourceTaskId)) {
+          throw new Error('Seedance 2.6 (APIMart) todavía no tiene modo borrador: usa Seedance 2.5 para borradores.')
+        }
 
         // Final of a draft: only the draft's task id plus the fields a final may set. Prompt,
         // references, duration, size, seed and audio are inherited; resending any of them is a 400.
@@ -837,21 +945,21 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         const isDraft = payload?.draft === true
 
         const media = await this.collectMedia(payload)
-        if (!prompt) throw new Error('Seedance 2.5 necesita un prompt.')
+        if (!prompt) throw new Error(`${sd} necesita un prompt.`)
         const isEdit = modeSuffix === 'edit'
         const isExtend = modeSuffix === 'extend'
         if ((isEdit || isExtend) && media.videos.length === 0) {
-          throw new Error(`Seedance 2.5 ${isEdit ? 'Edit' : 'Extend'} necesita un video de origen.`)
+          throw new Error(`${sd} ${isEdit ? 'Edit' : 'Extend'} necesita un video de origen.`)
         }
         const frames = [
           ...(media.firstFrame ? [{ url: media.firstFrame, role: 'first_frame' }] : []),
           ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
         ]
-        if (media.images.length + frames.length > 30) throw new Error('Seedance 2.5 admite como máximo 30 imágenes.')
-        if (media.videos.length > 10) throw new Error('Seedance 2.5 admite como máximo 10 videos de referencia (30 s en total).')
-        if (media.audios.length > 10) throw new Error('Seedance 2.5 admite como máximo 10 audios de referencia (30 s en total).')
+        if (media.images.length + frames.length > 30) throw new Error(`${sd} admite como máximo 30 imágenes.`)
+        if (media.videos.length > 10) throw new Error(`${sd} admite como máximo 10 videos de referencia (30 s en total).`)
+        if (media.audios.length > 10) throw new Error(`${sd} admite como máximo 10 audios de referencia (30 s en total).`)
 
-        const resolution = isDraft ? '480p' : resStr.includes('4k') ? '4k' : resStr.includes('1080') ? '1080p' : resStr.includes('480') ? '480p' : '720p'
+        const resolution = isDraft ? '480p' : resStr.includes('4k') ? '4k' : resStr.includes('1080') ? '1080p' : resStr.includes('480') && !is26 ? '480p' : '720p'
         // Edit follows the source video's length (-1); everything else is 4-30 s
         const duration = isEdit ? -1 : clampInt(payload?.duration, 4, 30, 5)
         // First/last-frame, edit and extend jobs only accept "adaptive". With a video or audio
@@ -1461,6 +1569,44 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
           size,
           ...(media.images.length > 0 ? { img_references: media.images } : {}),
         }
+      }
+
+      case 'pixverse-v7': {
+        // docs.apimart.ai/en/api-reference/videos/pixverse-v7/generation: one model, no `mode`.
+        // A first frame alone = single-image-to-video; any other media = Fusion with
+        // image/video/audio_references named image1 / video1 / audio1 and cited as "@name ".
+        // No last frame, extension, seed or negative prompt.
+        const media = await this.collectMedia(payload)
+        if (media.lastFrame) throw new Error('PixVerse V7 no admite último fotograma: usa un primer fotograma o referencias.')
+        const text = pixverseV7Prompt(prompt)
+        const allowed = modelDef.aspectRatios || []
+        const common = {
+          model: apiModel,
+          duration: clampInt(payload?.duration, 3, 60, 5),
+          resolution: pickResolution(modelDef, resStr.replace('-audio', ''), '720p'),
+          audio: wantsAudio(payload, false),
+        }
+        // Same routing as on fal and KIE: the first frame alone animates; attached images are references
+        if (media.firstFrame && media.images.length === 0 && media.videos.length === 0 && media.audios.length === 0) {
+          return { ...common, image_urls: [media.firstFrame], ...(text ? { prompt: text } : {}) }
+        }
+        const refImages = [...(media.firstFrame ? [media.firstFrame] : []), ...media.images]
+        if (refImages.length + media.videos.length > 0) {
+          if (refImages.length > 30) throw new Error('PixVerse V7 admite como máximo 30 imágenes de referencia.')
+          if (media.videos.length > 5 || media.audios.length > 5) throw new Error('PixVerse V7 admite como máximo 5 videos y 5 audios de referencia (30 s en total por tipo).')
+          if (!text) throw new Error('PixVerse V7 Fusion necesita un prompt que cite las referencias (@image1, @video1, @audio1).')
+          return {
+            ...common,
+            prompt: text.slice(0, 20000),
+            aspect_ratio: aspect === 'auto' || aspect === 'adaptive' ? 'auto' : allowed.includes(aspect) ? aspect : 'auto',
+            ...(refImages.length > 0 ? { image_references: refImages.map((url, i) => ({ url, ref_name: `image${i + 1}` })) } : {}),
+            ...(media.videos.length > 0 ? { video_references: media.videos.map((url, i) => ({ url, ref_name: `video${i + 1}` })) } : {}),
+            ...(media.audios.length > 0 ? { audio_references: media.audios.map((url, i) => ({ url, ref_name: `audio${i + 1}` })) } : {}),
+          }
+        }
+        if (media.audios.length > 0) throw new Error('PixVerse V7: los audios de referencia necesitan al menos una imagen o un video de referencia.')
+        if (!text) throw new Error('PixVerse V7 necesita un prompt.')
+        return { ...common, prompt: text.slice(0, 20000), aspect_ratio: allowed.includes(aspect) ? aspect : '16:9' }
       }
 
       case 'gemini-omni': {

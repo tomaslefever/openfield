@@ -77,6 +77,9 @@ export const SEEDANCE_DRAFT_RES = 'Draft 480p'
 /** FLUX 3 Max launch promo on fal ran until 2026-11-07 (US time); list price applies from 2026-11-08 */
 const FLUX3_MAX_PROMO_ACTIVE = Date.now() < Date.UTC(2026, 10, 8, 8)
 
+/** FLUX 3.1 Video Fast launch promo on fal: 50 % off until 2026-12-23 08:00 UTC, then 25 % off until 2027-01-06 08:00 UTC */
+const FLUX31_FAST_VIDEO_FACTOR = Date.now() < Date.UTC(2026, 11, 23, 8) ? 0.5 : Date.now() < Date.UTC(2027, 0, 6, 8) ? 0.75 : 1
+
 /** HappyWan launch promo on fal: 50 % off every endpoint until 2026-12-14 00:00 UTC */
 const HAPPYWAN_FAL_PROMO_ACTIVE = Date.now() < Date.UTC(2026, 11, 14)
 
@@ -96,6 +99,28 @@ const HAPPYWAN_RATIOS = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'
 /** HappyWan on any provider (ids: happywan/…, alibaba/happy-wan/…, apimart/happywan…, machgen/HappyWan…) */
 export function isHappyWanModel(model: Pick<ModelPricing, 't2vId'>): boolean {
   return /happy-?wan/i.test(model.t2vId || '')
+}
+
+/** PixVerse V7 on any provider (ids: pixverse-v7/…, pixverse/v7/…, apimart/pixverse-v7, pixverse/pixverse-v7) */
+export function isPixverseV7Model(model: Pick<ModelPricing, 't2vId'>): boolean {
+  return /pixverse[-/]v7/i.test(model.t2vId || '')
+}
+const PIXVERSE_V7_RATIOS = ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3']
+/**
+ * PixVerse V7 price table: $/s of output at 480p / 720p / 1080p / 2k, audio free. With
+ * `billsVideoRefs` the reference videos' seconds are billed at the same rate (fal, KIE).
+ */
+function pixverseV7Prices(rates: [number, number, number, number], billsVideoRefs: boolean): PriceEntry[] {
+  return ['480p', '720p', '1080p', '2k'].map((resolution, i) => ({
+    resolution,
+    cost: rates[i],
+    ...(billsVideoRefs ? { costWithVideoInput: rates[i] } : {}),
+  }))
+}
+const PIXVERSE_V7_COMMON = {
+  durationMax: 60, durationOptions: secondsRange(3, 60), resolutions: ['480p', '720p', '1080p', '2k'],
+  supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+  refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' },
 }
 
 /** Every whole second from min to max, as duration options */
@@ -170,8 +195,20 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.02 }, { resolution: '2K', cost: 0.03 }, { resolution: '4K', cost: 0.045 }, { resolution: '8K', cost: 0.09 }],
     resolutions: ['1K', '2K', '4K', '8K'],
     aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] },
+  // Nano Banana 3 Upscale (KIE, 2026-12-14): the attached PNG / JPEG (≤ 50 MB) at 2K / 4K / 8K, same
+  // composition and ratio; the prompt is not sent. Price card figures (6 / 9 / 18 credits)
+  { name: 'Nano Banana 3 Upscale', category: 'Google', unit: 'img',
+    t2iId: 'nano-banana-3-upscale', editId: 'nano-banana-3-upscale',
+    prices: [{ resolution: '2K', cost: 0.03 }, { resolution: '4K', cost: 0.045 }, { resolution: '8K', cost: 0.09 }],
+    resolutions: ['2K', '4K', '8K'],
+    aspectRatios: ['auto'] },
   { name: 'Nano Banana 2 Lite', category: 'Google', unit: 'img', t2iId: 'nano-banana-2-lite',
     prices: [{ resolution: '1K', cost: 0.02 }] },
+  // Seedream 5.5 on KIE (kie.ai/seedream-5-5): up to 10 references, each billed separately; 3K = 3840×2160 at 16:9
+  { name: 'Seedream 5.5', category: 'Seedream', unit: 'img', t2iId: 'seedream/5-5-text-to-image', i2iId: 'seedream/5-5-image-to-image', editId: 'seedream/5-5-image-to-image',
+    prices: [{ resolution: '1K', cost: 0.018 }, { resolution: '1.5K', cost: 0.018 }, { resolution: '2K', cost: 0.0315 }, { resolution: '3K', cost: 0.071 }],
+    resolutions: ['1K', '1.5K', '2K', '3K'],
+    aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'] },
   { name: 'Seedream 5 Pro', category: 'Seedream', unit: 'img', t2iId: 'seedream/5-pro-text-to-image', i2iId: 'seedream/5-pro-image-to-image', editId: 'seedream/5-pro-image-to-image',
     prices: [{ resolution: '1K', cost: 0.06 }, { resolution: '2K', cost: 0.09 }, { resolution: '4K', cost: 0.15 }] },
 
@@ -194,6 +231,11 @@ export const IMAGE_MODELS: ModelPricing[] = [
     // fal bills per token ($35.294 per 1M image output tokens); representative cost (Dec 2026)
     prices: [{ resolution: '1K', cost: 0.040 }, { resolution: '2K', cost: 0.059 }, { resolution: '4K', cost: 0.133 }, { resolution: '8K', cost: 0.40 }],
     falAspectRatios: ['auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8'] },
+  // Muse Image 2 (Meta on fal, 2026-12-16): $0.01 per image at about 2.4 MP; edit takes 1–10 images
+  { name: 'Muse Image 2 (Fal)', category: 'Meta', unit: 'img', provider: 'fal',
+    t2iId: 'meta/muse-image-2', editId: 'meta/muse-image-2/edit',
+    prices: [{ resolution: '2K', cost: 0.01 }],
+    falAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'] },
   { name: 'Nano Banana Pro', category: 'Google', unit: 'img', provider: 'fal',
     t2iId: 'fal-ai/nano-banana-pro', editId: 'fal-ai/nano-banana-pro/edit',
     prices: [{ resolution: '1K', cost: 0.15 }, { resolution: '2K', cost: 0.15 }, { resolution: '4K', cost: 0.30 }],
@@ -433,6 +475,13 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.048 }, { resolution: '4K', cost: 0.089 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['16:9', '21:9', '3:2', '4:3', '1:1', '4:5', '3:4', '2:3', '9:16'] },
+  // Muse Image 2.0 (Meta on MachGen, 2026-12-19): $0.005 per image, 1–10 reference images.
+  // Needs early access on the account; sizes beyond 1024×1024 are read from the account's model list
+  { name: 'Muse Image 2 (MachGen)', category: 'Meta', unit: 'img', provider: 'machgen',
+    t2iId: 'machgen/Muse-Image-2.0',
+    prices: [{ resolution: '1K', cost: 0.005 }, { resolution: '2K', cost: 0.005 }],
+    resolutions: ['1K', '2K'],
+    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'] },
   { name: 'Nano-Banana-Pro (MachGen)', category: 'Google', unit: 'img', provider: 'machgen',
     t2iId: 'machgen/Nano-Banana-Pro',
     // machgen.ai/pricing (Oct 2026): 1024p / 2048p / 4096p
@@ -613,6 +662,13 @@ export const IMAGE_MODELS: ModelPricing[] = [
     prices: [{ resolution: '1K', cost: 0.027 }, { resolution: '2K', cost: 0.04 }, { resolution: '4K', cost: 0.06 }],
     resolutions: ['1K', '2K', '4K'],
     aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] },
+  // Nano Banana 3 on APIMart (gemini-nano-banana-3, official Google route): same request as 2.1,
+  // up to 14 references; token billed, so these prices are estimates (see apimart/catalog.ts)
+  { name: 'Nano Banana 3 (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
+    t2iId: 'apimart/gemini-nano-banana-3', i2iId: 'apimart/gemini-nano-banana-3',
+    prices: [{ resolution: '1K', cost: 0.04 }, { resolution: '2K', cost: 0.06 }, { resolution: '4K', cost: 0.13 }],
+    resolutions: ['1K', '2K', '4K'],
+    aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] },
   { name: 'Nano Banana 2.1 Ext (APIMart)', category: 'Google', unit: 'img', provider: 'apimart',
     t2iId: 'apimart/gemini-nano-banana-2.1-ext', i2iId: 'apimart/gemini-nano-banana-2.1-ext',
     prices: [{ resolution: '1K', cost: 0.012 }, { resolution: '2K', cost: 0.014 }, { resolution: '4K', cost: 0.018 }],
@@ -650,6 +706,18 @@ export const VIDEO_MODELS: ModelPricing[] = [
   // Kling 4.0 (KIE): FF/LF or one image → keyframe-to-video (images after the first are
   // keyframes); 2+ images or videos → reference-to-video, which is also the text-to-video path.
   // Native audio always on, so the "-audio" rates match.
+  // Kling 4.5 Preview (KIE, docs.kie.ai/market/kling/v4-5-preview-*, 2026-12-19): 3–45 s, audio
+  // always on. FF/LF or one image → image-to-video (no aspect ratio), else text. 8.8 / 35.4
+  // credits/s; 480p is only a cheaper resolution here (no draft-to-final step on KIE)
+  { name: 'Kling 4.5 Preview', category: 'Kling', unit: 's',
+    t2vId: 'kling-4.5-preview/text-to-video', i2vId: 'kling-4.5-preview/image-to-video',
+    fflfId: 'kling-4.5-preview/image-to-video',
+    prices: [
+      { resolution: '1080p', cost: 0.177 }, { resolution: '1080p-audio', cost: 0.177 },
+      { resolution: '480p', cost: 0.044 }, { resolution: '480p-audio', cost: 0.044 },
+    ],
+    durationMax: 45, durationOptions: secondsRange(3, 45), resolutions: ['1080p', '480p'],
+    aspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
   { name: 'Kling 4.0', category: 'Kling', unit: 's',
     t2vId: 'kling-4.0/reference-to-video', i2vId: 'kling-4.0/keyframe-to-video',
     fflfId: 'kling-4.0/keyframe-to-video', refId: 'kling-4.0/reference-to-video',
@@ -835,6 +903,25 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationMax: 45, durationOptions: secondsRange(2, 45), resolutions: ['480p', '720p', '1080p'],
     supportsVideoRef: true, maxVideoRefs: 1,
     refTags: { video: 'Video%d' } },
+  // Muse Video 2 (Meta on KIE, docs.kie.ai/market/muse/video-2-0, 2026-12-19): one model, 4–30 s,
+  // 720p only, audio always on, no draft. 6 credits/s. Images (20), videos (5, 30 s in total) and
+  // audios (5) are references cited @Image1 / @Video1 / @Audio1; a first frame joins as the last
+  // image (there is no first/last-frame field). Whether reference video seconds are billed is not documented
+  { name: 'Muse Video 2', category: 'Meta', unit: 's',
+    t2vId: 'muse/video-2-0', i2vId: 'muse/video-2-0', fflfId: 'muse/video-2-0', refId: 'muse/video-2-0',
+    prices: [{ resolution: '720p', cost: 0.03 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto'],
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
+  // Continues the attached video (previous_video) and returns only the new clip. Call it "the previous video" in the prompt
+  { name: 'Muse Video 2 Extend', category: 'Meta', unit: 's',
+    t2vId: 'muse/video-2-0/extend', i2vId: 'muse/video-2-0/extend', refId: 'muse/video-2-0/extend',
+    prices: [{ resolution: '720p', cost: 0.03 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto'],
+    refTags: { image: '@Image%d', audio: '@Audio%d' } },
   { name: 'Hailuo 2 Pro', category: 'Hailuo', unit: 's', t2vId: 'hailuo/02-text-to-video-pro',
     prices: [{ resolution: 's', cost: 0.06 }], durationMax: 10 },
   { name: 'Gemini Omni 1.1 Flash', category: 'Google', unit: 'video',
@@ -875,6 +962,13 @@ export const VIDEO_MODELS: ModelPricing[] = [
     ],
     durationMax: 15, durationOptions: secondsRange(1, 15), resolutions: ['360p', '540p', '720p', '1080p'],
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'] },
+  // PixVerse V7 (KIE, 2026-12): FF → image-to-video (follows the frame's ratio); any image, video
+  // or audio → Fusion / reference-to-video (30 / 5 / 5, cited @image1 / @video1 / @audio1); else
+  // text-to-video. 3–60 s, 480p–2K, audio free. Reference videos' seconds are billed too.
+  { name: 'PixVerse V7', category: 'PixVerse', unit: 's',
+    t2vId: 'pixverse-v7/text-to-video', i2vId: 'pixverse-v7/image-to-video', fflfId: 'pixverse-v7/image-to-video', refId: 'pixverse-v7/reference-to-video',
+    prices: pixverseV7Prices([0.036, 0.071, 0.142, 0.267], true),
+    ...PIXVERSE_V7_COMMON, aspectRatios: PIXVERSE_V7_RATIOS },
   // KIE Video Upscale: fits one source video (≤ 50 MB, ≤ 60 s) into a 1080P / 2K / 4K box without
   // cropping; length, fps and audio kept. Billed for the clip's length at the tier rate.
   { name: 'KIE Video Upscale', category: 'KIE', unit: 's',
@@ -1088,6 +1182,24 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: [SEEDANCE_DRAFT_RES, '480p', '720p', '1080p'],
     supportsVideoRef: true, supportsAudioRef: true,
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+  // Kling 4.5 Preview (MachGen, 2026-12-19): 3–45 s, audio always on, start and/or end frame.
+  // The only provider wired with draft → final: "Draft 480p" ($0.049/s) and then the 1080p final
+  // ($0.197/s) from the asset, reusing the draft (MachGen keeps it 14 days). Billed in whole seconds
+  { name: 'Kling 4.5 Preview (MachGen)', category: 'Kling', unit: 's', provider: 'machgen',
+    t2vId: 'machgen/Kling-v4.5-preview/t2v', i2vId: 'machgen/Kling-v4.5-preview/i2v', fflfId: 'machgen/Kling-v4.5-preview/fflf',
+    prices: [{ resolution: '480p', cost: 0.049 }, { resolution: '1080p', cost: 0.197 }],
+    durationMax: 45, durationOptions: secondsRange(3, 45), resolutions: [SEEDANCE_DRAFT_RES, '1080p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', 'adaptive'] },
+  // Muse Video 2.0 (MachGen, 2026-12-19): 720p, 4–30 s, text or references (20 images, 5 videos,
+  // 5 audios; @Image1 / @Video1 / @Audio1). A first frame joins the references; no last frame, no
+  // draft. $0.04/s launch promo (list $0.08, no end date published); input video at the same rate
+  { name: 'Muse Video 2 (MachGen)', category: 'Meta', unit: 's', provider: 'machgen',
+    t2vId: 'machgen/Muse-Video-2.0/t2v', i2vId: 'machgen/Muse-Video-2.0/ref', refId: 'machgen/Muse-Video-2.0/ref',
+    prices: [{ resolution: '720p', cost: 0.04, costWithVideoInput: 0.04 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
   { name: 'Seedance 2.0 (MachGen)', category: 'ByteDance', unit: 's', provider: 'machgen',
     t2vId: 'machgen/Seedance-2.0/t2v', i2vId: 'machgen/Seedance-2.0/i2v', fflfId: 'machgen/Seedance-2.0/fflf', refId: 'machgen/Seedance-2.0/ref',
     // machgen.ai/pricing (Oct 2026); with an input video, input + output seconds at the lower rate
@@ -1276,6 +1388,38 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationMax: 30, durationOptions: secondsRange(3, 30), resolutions: ['1080p', '720p'],
     supportsVideoRef: true, maxVideoRefs: 5,
     aspectRatios: ['16:9', '9:16', '1:1', '21:9'] },
+  // Kling 4.5 Preview (Replicate, 2026-12-19): start frame + optional end frame (@image_1 / @image_2)
+  // or text. No draft-to-final step on Replicate
+  { name: 'Kling 4.5 Preview (Replicate)', category: 'Kling', unit: 's', provider: 'replicate',
+    t2vId: 'kwaivgi/kling-v4.5-preview', i2vId: 'kwaivgi/kling-v4.5-preview', fflfId: 'kwaivgi/kling-v4.5-preview',
+    prices: [{ resolution: '1080p', cost: 0.197 }, { resolution: '480p', cost: 0.049 }],
+    durationMax: 45, durationOptions: secondsRange(3, 45), resolutions: ['1080p', '480p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '21:9'] },
+  // Seedance 2.6 and 2.6 Flash (Replicate, 2026-12-19; ids prefixed replicate/ so other providers'
+  // bytedance/ rules do not catch them). Any image, video or audio → references ([Image1] /
+  // [Video1] / [Audio1] in the queue); FF/LF alone → first/last frame; else text. With a reference
+  // video the whole OUTPUT bills at the higher rate (input seconds are not billed): see calcVideoCost.
+  // 2.6 has no 1080p on Replicate; Flash is the cheap tier (no draft-to-final link)
+  { name: 'Seedance 2.6 (Replicate)', category: 'ByteDance', unit: 's', provider: 'replicate',
+    t2vId: 'replicate/bytedance/seedance-2.6', i2vId: 'replicate/bytedance/seedance-2.6', fflfId: 'replicate/bytedance/seedance-2.6', refId: 'replicate/bytedance/seedance-2.6',
+    prices: [{ resolution: '720p', cost: 0.2527, costWithVideoInput: 1.0584 }, { resolution: '4k', cost: 1.22, costWithVideoInput: 5.08 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  { name: 'Seedance 2.6 Flash (Replicate)', category: 'ByteDance', unit: 's', provider: 'replicate',
+    t2vId: 'replicate/bytedance/seedance-2.6-flash', i2vId: 'replicate/bytedance/seedance-2.6-flash', fflfId: 'replicate/bytedance/seedance-2.6-flash', refId: 'replicate/bytedance/seedance-2.6-flash',
+    prices: [{ resolution: '720p', cost: 0.1015, costWithVideoInput: 0.4234 }, { resolution: '1080p', cost: 0.2041, costWithVideoInput: 0.8506 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // PixVerse V7 (Replicate, 2026-12): FF → image-to-video; images, videos and audios → references
+  // (@image1 / @video1 / @audio1); else text. Billed per output second only; audio free.
+  { name: 'PixVerse V7 (Replicate)', category: 'PixVerse', unit: 's', provider: 'replicate',
+    t2vId: 'pixverse/pixverse-v7', i2vId: 'pixverse/pixverse-v7', fflfId: 'pixverse/pixverse-v7', refId: 'pixverse/pixverse-v7',
+    prices: pixverseV7Prices([0.03556, 0.07112, 0.14223, 0.26667], false),
+    ...PIXVERSE_V7_COMMON, aspectRatios: ['auto', ...PIXVERSE_V7_RATIOS] },
   // MiniMax H3 on Replicate (ids prefixed replicate/ so the pages' minimax/ → fal rule does not catch them)
   { name: 'MiniMax H3 Lite (Replicate)', category: 'MiniMax', unit: 's', provider: 'replicate',
     t2vId: 'replicate/minimax/h3-lite', i2vId: 'replicate/minimax/h3-lite', fflfId: 'replicate/minimax/h3-lite', refId: 'replicate/minimax/h3-lite',
@@ -1335,6 +1479,18 @@ export const VIDEO_MODELS: ModelPricing[] = [
     supportsVideoRef: true, maxVideoRefs: 5,
     falAspectRatios: ['16:9', '9:16', '1:1', '21:9'],
     refTags: { image: '@Image%d', video: '@Video%d' } },
+  // Kling 4.5 Preview (Fal, 2026-12-14): 3–45 s. FF/LF or one image → image-to-video (start frame,
+  // end frame or both, cited as @image_1 / @image_2; no aspect ratio), else text-to-video. 480p is
+  // Draft Mode ($0.049/s); turning a draft into 1080p (draft-to-video, $0.197/s) is not integrated
+  { name: 'Kling 4.5 Preview (Fal)', category: 'Kling', unit: 's', provider: 'fal',
+    t2vId: 'kling/v4.5-preview/text-to-video', i2vId: 'kling/v4.5-preview/image-to-video',
+    fflfId: 'kling/v4.5-preview/image-to-video',
+    prices: [
+      { resolution: '1080p', cost: 0.197 }, { resolution: '1080p-audio', cost: 0.197 },
+      { resolution: '480p', cost: 0.049 }, { resolution: '480p-audio', cost: 0.049 },
+    ],
+    durationMax: 45, durationOptions: secondsRange(3, 45), resolutions: ['1080p', '480p'],
+    falAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto'] },
   // Kling 4.0 Flash (Fal): 720p, 3–20 s. FF or one image → image-to-video (start frame only, no end
   // frame); 2+ images or a video → reference-to-video. With reference videos $0.063/s on output +
   // max(input, output) seconds (calcVideoCost kling rule)
@@ -1447,6 +1603,30 @@ export const VIDEO_MODELS: ModelPricing[] = [
     ],
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['480p', '720p', '1080p'],
     falAspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] },
+  // Seedance 2.6 (Fal, 2026-12-18): same routing as Seedance 2.5 (Fal). 720p / 1080p / 4k, no 480p,
+  // no draft and no Flash on fal. Token pricing ($0.0226 / $0.0248 / $0.0100 per 1K tokens; with a
+  // video reference $0.0136 / $0.0148 / $0.0062 on input + output seconds), shown per second at 16:9
+  { name: 'Seedance 2.6 (Fal)', category: 'ByteDance', unit: 's', provider: 'fal',
+    t2vId: 'bytedance/seedance-2.6/text-to-video', i2vId: 'bytedance/seedance-2.6/image-to-video',
+    fflfId: 'bytedance/seedance-2.6/image-to-video', refId: 'bytedance/seedance-2.6/reference-to-video',
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    prices: [
+      { resolution: '720p', cost: 0.4882, costWithVideoInput: 0.2938 },
+      { resolution: '1080p', cost: 1.2053, costWithVideoInput: 0.7193 },
+      { resolution: '4k', cost: 1.944, costWithVideoInput: 1.2053 },
+    ],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p', '1080p', '4k'],
+    falAspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'],
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
+  // MAGI-2 (Sand AI on fal, 2026-12-09): always 1080p, 4–30 s, $0.10/s, references not billed.
+  // FF/LF → image-to-video; images, videos or audios (10 / 5 / 5) → reference-to-video; else text
+  { name: 'MAGI-2 (Fal)', category: 'Sand AI', unit: 's', provider: 'fal',
+    t2vId: 'sand-ai/magi-2/text-to-video', i2vId: 'sand-ai/magi-2/image-to-video',
+    fflfId: 'sand-ai/magi-2/image-to-video', refId: 'sand-ai/magi-2/reference-to-video',
+    prices: [{ resolution: '1080p', cost: 0.10 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['1080p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    falAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
   { name: 'HunyuanVideo (Fal)', category: 'Tencent', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/hunyuan-video', i2vId: 'fal-ai/hunyuan-video',
     prices: [{ resolution: '720p', cost: 0.03 }],
@@ -1457,6 +1637,41 @@ export const VIDEO_MODELS: ModelPricing[] = [
     prices: [{ resolution: '720p', cost: 0.008 }],
     durationMax: 10, durationOptions: ['5', '10'], resolutions: ['720p'],
     falAspectRatios: ['16:9', '9:16', '1:1'] },
+  // PixVerse V7 (Fal, 2026-12): FF → image-to-video (follows the frame's ratio); any image, video
+  // or audio → reference-to-video (30 / 5 / 5, cited @image1 / @video1 / @audio1); else text.
+  // 3–60 s, 480p–2k, audio free; reference videos' seconds are billed at the same rate.
+  { name: 'PixVerse V7 (Fal)', category: 'PixVerse', unit: 's', provider: 'fal',
+    t2vId: 'pixverse/v7/text-to-video', i2vId: 'pixverse/v7/image-to-video',
+    fflfId: 'pixverse/v7/image-to-video', refId: 'pixverse/v7/reference-to-video',
+    prices: pixverseV7Prices([0.03552, 0.07104, 0.14208, 0.2664], true),
+    ...PIXVERSE_V7_COMMON, falAspectRatios: ['auto', ...PIXVERSE_V7_RATIOS] },
+  // Muse Video 2 (Meta on fal, 2026-12-16): 4–30 s, 720p only, audio always on, no draft mode.
+  // Any image or audio → reference-to-video (20 / 5, cited @Image1 / @Audio1; a first frame joins
+  // as the last image); FF alone → image-to-video (no last frame); else text. $0.08/s; fal's
+  // "50% off until Jan 1" banner does not say whether that price already includes it
+  { name: 'Muse Video 2 (Fal)', category: 'Meta', unit: 's', provider: 'fal',
+    t2vId: 'meta/muse-video-2/text-to-video', i2vId: 'meta/muse-video-2/image-to-video',
+    fflfId: 'meta/muse-video-2/image-to-video', refId: 'meta/muse-video-2/reference-to-video',
+    prices: [{ resolution: '720p', cost: 0.08 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsAudioRef: true,
+    falAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    refTags: { image: '@Image%d', audio: '@Audio%d' } },
+  // Edits up to 5 videos (≥ 4 s each, 30 s in total) by instruction; the output follows the first
+  // video's ratio. Bills $0.08 per input second + $0.08 per output second
+  { name: 'Muse Video 2 Edit (Fal)', category: 'Meta', unit: 's', provider: 'fal',
+    t2vId: 'meta/muse-video-2/video-to-video', i2vId: 'meta/muse-video-2/video-to-video', refId: 'meta/muse-video-2/video-to-video',
+    prices: [{ resolution: '720p', cost: 0.08, costWithVideoInput: 0.08 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
+  // Continues one video (≥ 4 s; only its last 30 s are sent) and returns just the new clip. Same billing
+  { name: 'Muse Video 2 Extend (Fal)', category: 'Meta', unit: 's', provider: 'fal',
+    t2vId: 'meta/muse-video-2/continue-video', i2vId: 'meta/muse-video-2/continue-video', refId: 'meta/muse-video-2/continue-video',
+    prices: [{ resolution: '720p', cost: 0.08, costWithVideoInput: 0.08 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true,
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
   { name: 'PixVerse V6 (Fal)', category: 'PixVerse', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/pixverse/v6', i2vId: 'fal-ai/pixverse/v6',
     prices: [{ resolution: '720p', cost: 0.036 }],
@@ -1464,7 +1679,7 @@ export const VIDEO_MODELS: ModelPricing[] = [
     falAspectRatios: ['16:9', '9:16', '1:1'] },
   // One model, routed by input: FF/LF and a single image → image-to-video; 2+ images →
   // keyframes-to-video (spread evenly over the clip). Launch promo prices until 2026-11-07,
-  // then $0.17/s (720p) and $0.29/s (1080p).
+  // then $0.17/s (720p), $0.29/s (1080p), $0.40/s (2K) and $0.80/s (4K, all upscaled from 720p).
   { name: 'FLUX 3 Max (Fal)', category: 'Flux', unit: 's', provider: 'fal',
     t2vId: 'blackforestlabs/flux-3-max/text-to-video',
     i2vId: 'blackforestlabs/flux-3-max/image-to-video',
@@ -1472,8 +1687,8 @@ export const VIDEO_MODELS: ModelPricing[] = [
     refId: 'blackforestlabs/flux-3-max/keyframes-to-video',
     prices: FLUX3_MAX_PROMO_ACTIVE
       ? [{ resolution: '720p', cost: 0.0425 }, { resolution: '1080p', cost: 0.0725 }]
-      : [{ resolution: '720p', cost: 0.17 }, { resolution: '1080p', cost: 0.29 }],
-    durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['720p', '1080p'],
+      : [{ resolution: '720p', cost: 0.17 }, { resolution: '1080p', cost: 0.29 }, { resolution: '2K', cost: 0.40 }, { resolution: '4K', cost: 0.80 }],
+    durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: FLUX3_MAX_PROMO_ACTIVE ? ['720p', '1080p'] : ['720p', '1080p', '2K', '4K'],
     falAspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1'] },
   // FLUX 3.1 Video (Fal): a first frame or a single image → image-to-video; several images, a video
   // or an audio → reference-to-video (1–8 references, cited as "image 1" / "video 1" / "audio 1").
@@ -1484,6 +1699,18 @@ export const VIDEO_MODELS: ModelPricing[] = [
     refId: 'blackforestlabs/flux-3.1/reference-to-video',
     supportsVideoRef: true, supportsAudioRef: true,
     prices: [{ resolution: '720p', cost: 0.12 }, { resolution: '1080p', cost: 0.22 }, { resolution: '1440p', cost: 0.28 }, { resolution: '4K', cost: 0.41 }],
+    durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['720p', '1080p', '1440p', '4K'],
+    falAspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1', '9:21'] },
+  // FLUX 3.1 Video Fast (Fal, 2026-12-10): same inputs and routing as FLUX 3.1 Video. List prices
+  // $0.10 / $0.20 / $0.26 / $0.39 per s (reference-to-video $0.11 / $0.21 / $0.28 / $0.42), with the
+  // launch discount applied while it lasts
+  { name: 'FLUX 3.1 Video Fast (Fal)', category: 'Flux', unit: 's', provider: 'fal',
+    t2vId: 'blackforestlabs/flux-3.1/fast/text-to-video',
+    i2vId: 'blackforestlabs/flux-3.1/fast/image-to-video',
+    refId: 'blackforestlabs/flux-3.1/fast/reference-to-video',
+    supportsVideoRef: true, supportsAudioRef: true,
+    prices: ([['720p', 0.10], ['1080p', 0.20], ['1440p', 0.26], ['4K', 0.39]] as [string, number][])
+      .map(([resolution, cost]) => ({ resolution, cost: Math.round(cost * FLUX31_FAST_VIDEO_FACTOR * 10000) / 10000 })),
     durationMax: 20, durationOptions: secondsRange(5, 20), resolutions: ['720p', '1080p', '1440p', '4K'],
     falAspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1', '9:21'] },
 
@@ -1574,6 +1801,45 @@ export const VIDEO_MODELS: ModelPricing[] = [
     supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
     refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // Seedance 2.6 (APIMart, 2026-12-19): same request and routing as Seedance 2.5, without draft
+  // mode or 480p. apimart.ai/model/doubao-seedance-2-6, Gold tier (= list); pre-charge estimates,
+  // the task settles by output tokens. With a reference video: (reference + output) × the -input rate
+  { name: 'Seedance 2.6 (APIMart)', category: 'ByteDance', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/seedance-2-6', i2vId: 'apimart/seedance-2-6', fflfId: 'apimart/seedance-2-6', refId: 'apimart/seedance-2-6', extendId: 'apimart/seedance-2-6/extend',
+    prices: [
+      { resolution: '720p', cost: 0.2527, costWithVideoInput: 0.1512 },
+      { resolution: '1080p', cost: 0.6221, costWithVideoInput: 0.3742 },
+      { resolution: '4k', cost: 1.0109, costWithVideoInput: 0.6221 },
+    ],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p', '1080p', '4k'],
+    supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // Kling 4.5 Preview (APIMart, 2026-12-19): 3–45 s, audio always on, prompt required in every
+  // mode. FF/LF (or one image) → first / first + last frame; no references. Gold tier; no
+  // draft-to-final step on APIMart
+  { name: 'Kling 4.5 Preview (APIMart)', category: 'Kling', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/kling-v4.5-preview', i2vId: 'apimart/kling-v4.5-preview', fflfId: 'apimart/kling-v4.5-preview',
+    prices: [{ resolution: '1080p', cost: 0.1985 }, { resolution: '480p', cost: 0.0529 }],
+    durationMax: 45, durationOptions: secondsRange(3, 45), resolutions: ['1080p', '480p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  // Muse Video 2.0 Ext (APIMart, 2026-12-19): an "Ext" channel of Meta's Muse Video 2, 4–30 s,
+  // 720p, $0.012/s (Gold) in every mode. Attached images, videos and audios are references
+  // (@Image1 / @Video1 / @Audio1, 10 attachments in total); the FF/LF toggle sends first / last frame
+  { name: 'Muse Video 2 Ext (APIMart)', category: 'Meta', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/muse-video-2-ext', i2vId: 'apimart/muse-video-2-ext', fflfId: 'apimart/muse-video-2-ext', refId: 'apimart/muse-video-2-ext', extendId: 'apimart/muse-video-2-ext/extend',
+    prices: [{ resolution: '720p', cost: 0.012 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    aspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'],
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
+  // Edits the attached source video by instruction
+  { name: 'Muse Video 2 Ext Edit (APIMart)', category: 'Meta', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/muse-video-2-ext/edit', i2vId: 'apimart/muse-video-2-ext/edit', refId: 'apimart/muse-video-2-ext/edit',
+    prices: [{ resolution: '720p', cost: 0.012 }],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
+    refTags: { image: '@Image%d', video: '@Video%d', audio: '@Audio%d' } },
   // MAGI-2 (Sand AI): always 1080p, 4-30 s, $0.08/s in every mode (audio on or off). Attached
   // images are references; the FF/LF toggle is image-to-video and cannot be mixed with references.
   { name: 'MAGI-2 (APIMart)', category: 'Sand AI', unit: 's', provider: 'apimart',
@@ -1774,6 +2040,13 @@ export const VIDEO_MODELS: ModelPricing[] = [
     durationMax: 15, durationOptions: secondsRange(1, 15), resolutions: ['360p', '540p', '720p', '1080p'],
     supportsVideoRef: true, maxVideoRefs: 1,
     aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '2:3', '3:2', '21:9'] },
+  // PixVerse V7 (APIMart, 2026-12): one model; FF → single-image-to-video, images / videos / audios
+  // → Fusion (@image1 / @video1 / @audio1), else text. Current "Gold" price, audio free; the docs
+  // do not say whether reference videos are billed (assumed: output seconds only).
+  { name: 'PixVerse V7 (APIMart)', category: 'Pixverse', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/pixverse-v7', i2vId: 'apimart/pixverse-v7', fflfId: 'apimart/pixverse-v7', refId: 'apimart/pixverse-v7',
+    prices: pixverseV7Prices([0.0288, 0.0568, 0.1136, 0.2136], false),
+    ...PIXVERSE_V7_COMMON, aspectRatios: ['auto', ...PIXVERSE_V7_RATIOS] },
   // Gemini Omni 1.1 Flash Ext: billed per generation by duration (calcVideoCost has the table);
   // 1 image = frame, 1 or 3 = references; a video replaces the duration
   { name: 'Gemini Omni 1.1 Flash Ext (APIMart)', category: 'Google', unit: 's', provider: 'apimart',
@@ -1873,7 +2146,8 @@ export const AUDIO_MODELS: ModelPricing[] = [
     prices: [{ resolution: 'clip', cost: 0.020 }] },
   { name: 'Gemini TTS (Fal)', category: 'Google', unit: 'img', t2aId: 'fal-ai/gemini-tts', kind: 'voice', provider: 'fal',
     prices: [{ resolution: 'clip', cost: 0.015 }] },
-  { name: 'Gemini 3.1 Flash TTS (Fal)', category: 'Google', unit: 'img', t2aId: 'fal-ai/gemini-3.1-flash-tts', kind: 'voice', provider: 'fal',
+  // fal retired Gemini 3.1 Flash TTS on 2026-12-18 (the old id is aliased in the main process); 3.8 is $0.045 per 1k characters
+  { name: 'Gemini 3.8 Flash TTS (Fal)', category: 'Google', unit: 'img', t2aId: 'google/gemini-3.8-flash-tts', kind: 'voice', provider: 'fal',
     prices: [{ resolution: 'clip', cost: 0.02 }] },
   // fal moved xAI TTS to xai/tts/v1 ($0.015 per 1k characters); the old id is aliased in the main process
   { name: 'xAI TTS (Fal)', category: 'xAI', unit: 'img', t2aId: 'xai/tts/v1', kind: 'voice', provider: 'fal',
@@ -2218,9 +2492,11 @@ export function calcVideoCost(model: ModelPricing, ctx: CostContext = {}) {
     const inputSecs = model.t2vId?.startsWith('apimart/kling-v4') ? Math.min(30, Math.ceil(inputVideoSecs)) : inputVideoSecs
     const billedInputSecs = billsMaxInput ? Math.max(outputSecs, inputSecs) : inputSecs
     // MachGen: input + output seconds, at least 5/3 × the output, rounded up to whole seconds
-    const billedSecs = model.provider === 'machgen'
+    // Replicate Seedance 2.6: a video input only raises the rate; input seconds are not billed
+    const outputOnly = !!model.t2vId?.startsWith('replicate/bytedance/seedance-2.6')
+    const billedSecs = model.provider === 'machgen' && !model.t2vId?.includes('Muse-Video')
       ? Math.max(Math.ceil(outputSecs + billedInputSecs), Math.ceil(outputSecs * 5 / 3))
-      : outputSecs + billedInputSecs
+      : outputOnly ? outputSecs : outputSecs + billedInputSecs
     const baseDollars = videoInputEntry.costWithVideoInput! * billedSecs
     const totalDollars = baseDollars * (ctx.batchSize || 1)
     return {

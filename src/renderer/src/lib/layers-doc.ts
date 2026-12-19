@@ -21,6 +21,10 @@ export interface ProviderCaps {
   marked: boolean
   webSearch: boolean
   svg: boolean
+  /** Same picture at 2K / 4K / 8K */
+  upscale: boolean
+  /** Most objects one extraction takes */
+  maxObjects: number
 }
 
 export interface Layer {
@@ -117,10 +121,18 @@ export function renderText(text: TextProps, width: number, height: number): HTML
 const HISTORY_DEPTH = 4
 
 /** $ per output image by resolution tier; mirrors src/main/services/layers/engine.ts */
-const PRICE: Record<LayerProviderId, [number, number, number]> = {
-  fal: [0.040, 0.059, 0.133],
-  replicate: [0.034, 0.050, 0.113],
-  kie: [0.02, 0.03, 0.045],
+const PRICE: Record<LayerProviderId, [number, number, number, number]> = {
+  fal: [0.040, 0.059, 0.133, 0.40],
+  replicate: [0.034, 0.050, 0.113, 0.34],
+  kie: [0.02, 0.03, 0.045, 0.09],
+}
+
+export type UpscaleTier = '2K' | '4K' | '8K'
+export const UPSCALE_TIERS: UpscaleTier[] = ['2K', '4K', '8K']
+
+/** $ of one upscale to a tier (fal publishes no price for it: assumed equal to a generation) */
+export function upscaleCost(provider: LayerProviderId, tier: UpscaleTier): number {
+  return PRICE[provider][UPSCALE_TIERS.indexOf(tier) + 1]
 }
 
 export function imageCost(provider: LayerProviderId, width: number, height: number, images = 1): number {
@@ -194,7 +206,8 @@ export function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, doc: Pick
 
 /** The layer as the canvas shows it (offset and scale applied), at full opacity */
 export function rasterizeLayer(layer: Layer, doc: Pick<LayerDoc, 'width' | 'height'>): HTMLCanvasElement {
-  if (layer.x === 0 && layer.y === 0 && layer.scale === 1) return layer.canvas
+  // A bitmap of another size (an undo across a viewport resize) is redrawn at the viewport's
+  if (layer.x === 0 && layer.y === 0 && layer.scale === 1 && layer.canvas.width === doc.width && layer.canvas.height === doc.height) return layer.canvas
   const c = makeCanvas(doc.width, doc.height)
   drawLayer(c.getContext('2d')!, layer, doc, false)
   return c
@@ -243,6 +256,31 @@ export function withNewPixels(layer: Layer, canvas: HTMLCanvasElement, extra: Pa
   return { ...layer, ...extra, canvas, x: 0, y: 0, scale: 1, dirty: true, history: [...layer.history, layer.canvas].slice(-HISTORY_DEPTH) }
 }
 
+/** Whether a bitmap has any see-through pixel (checked on a small copy) */
+export function hasAlpha(canvas: HTMLCanvasElement): boolean {
+  const small = makeCanvas(96, 96)
+  const ctx = small.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(canvas, 0, 0, 96, 96)
+  const data = ctx.getImageData(0, 0, 96, 96).data
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 250) return true
+  return false
+}
+
+/**
+ * A viewport at a new pixel size, same picture: every layer is resampled and its offset scaled.
+ * Text layers are redrawn at the new size, so they stay sharp and editable.
+ */
+export function resizeFrame<T extends LayerDoc>(frame: T, width: number, height: number): T {
+  if (width === frame.width && height === frame.height) return frame
+  const k = width / frame.width
+  const layers = frame.layers.map((layer) => {
+    const text = layer.text ? { ...layer.text, size: Math.max(1, Math.round(layer.text.size * k)) } : undefined
+    const canvas = text ? renderText(text, width, height) : toCanvasSize(layer.canvas, width, height)
+    return { ...layer, text, canvas, x: Math.round(layer.x * k), y: Math.round(layer.y * k), dirty: true }
+  })
+  return { ...frame, width, height, layers } as T
+}
+
 export function undoPixels(layer: Layer): Layer {
   const previous = layer.history[layer.history.length - 1]
   if (!previous) return layer
@@ -258,7 +296,10 @@ export function layerAt(doc: LayerDoc, px: number, py: number): Layer | null {
     const ly = (py - doc.height / 2 - layer.y) / layer.scale + doc.height / 2
     if (lx < 0 || ly < 0 || lx >= doc.width || ly >= doc.height) continue
     const ctx = layer.canvas.getContext('2d', { willReadFrequently: true })!
-    if (ctx.getImageData(Math.floor(lx), Math.floor(ly), 1, 1).data[3] > 12) return layer
+    // The bitmap can differ from the viewport in size (it is drawn stretched to it)
+    const bx = Math.min(layer.canvas.width - 1, Math.floor(lx * layer.canvas.width / doc.width))
+    const by = Math.min(layer.canvas.height - 1, Math.floor(ly * layer.canvas.height / doc.height))
+    if (ctx.getImageData(bx, by, 1, 1).data[3] > 12) return layer
   }
   return null
 }

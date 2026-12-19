@@ -34,6 +34,14 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     ],
     resolutions: ['480p', '720p', '1080p'],
   },
+  // Only APIMart has it so far (2026-12-19): add each provider's id as it ships
+  {
+    id: 'seedance-2.6',
+    name: 'Seedance 2.6',
+    kind: 'video',
+    modelIds: ['apimart/seedance-2-6', 'bytedance/seedance-2.6/text-to-video', 'replicate/bytedance/seedance-2.6'],
+    resolutions: ['720p', '1080p', '4k'],
+  },
   {
     id: 'seedance-2.0',
     name: 'Seedance 2.0',
@@ -72,6 +80,30 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     kind: 'video',
     modelIds: ['happywan/video-prime', 'alibaba/happy-wan/prime/text-to-video', 'apimart/happywan-prime', 'machgen/HappyWan-Prime/t2v'],
     resolutions: ['480p', '720p', '1080p'],
+  },
+  // On fal, KIE, APIMart, Replicate and MachGen (2026-12-19); only MachGen's 480p is a draft with a 1080p final
+  {
+    id: 'kling-4.5-preview',
+    name: 'Kling 4.5 Preview',
+    kind: 'video',
+    modelIds: ['kling/v4.5-preview/text-to-video', 'kling-4.5-preview/text-to-video', 'apimart/kling-v4.5-preview', 'kwaivgi/kling-v4.5-preview', 'machgen/Kling-v4.5-preview/t2v'],
+    resolutions: ['480p', '1080p'],
+  },
+  // On fal, KIE, MachGen (launch promo) and APIMart's "Ext" channel (2026-12-19); not on Replicate
+  {
+    id: 'muse-video-2',
+    name: 'Muse Video 2',
+    kind: 'video',
+    modelIds: ['meta/muse-video-2/text-to-video', 'muse/video-2-0', 'machgen/Muse-Video-2.0/t2v', 'apimart/muse-video-2-ext'],
+    resolutions: ['720p'],
+  },
+  // MachGen and BytePlus do not offer PixVerse V7 (2026-12-15)
+  {
+    id: 'pixverse-v7',
+    name: 'PixVerse V7',
+    kind: 'video',
+    modelIds: ['pixverse-v7/text-to-video', 'pixverse/v7/text-to-video', 'apimart/pixverse-v7', 'pixverse/pixverse-v7'],
+    resolutions: ['480p', '720p', '1080p', '2k'],
   },
   {
     id: 'kling-4.0',
@@ -208,7 +240,7 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     id: 'nano-banana-3',
     name: 'Nano Banana 3',
     kind: 'image',
-    modelIds: ['nano-banana-3', 'google/nano-banana-3', 'replicate/google/nano-banana-3'],
+    modelIds: ['nano-banana-3', 'google/nano-banana-3', 'replicate/google/nano-banana-3', 'apimart/gemini-nano-banana-3'],
     resolutions: ['1k', '2k', '4k', '8k'],
   },
   {
@@ -217,6 +249,13 @@ export const PRICE_COMPARISONS: PriceComparison[] = [
     kind: 'image',
     modelIds: ['fal-ai/nano-banana-pro', 'machgen/Nano-Banana-Pro', 'apimart/gemini-3-pro-image-preview'],
     resolutions: ['1k', '2k', '4k'],
+  },
+  {
+    id: 'seedream-5-5',
+    name: 'Seedream 5.5',
+    kind: 'image',
+    modelIds: ['seedream/5-5-text-to-image', 'apimart/seedream-5-5'],
+    resolutions: ['1k', '1.5k', '2k', '3k'],
   },
   {
     id: 'seedream-5-pro',

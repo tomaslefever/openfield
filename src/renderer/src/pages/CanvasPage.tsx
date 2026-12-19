@@ -12,9 +12,9 @@ import { useAppStore } from '../stores/app-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import {
   TEXT_FONTS, bytesToCanvas, canvasToBase64, canvasToBytes, containInCanvas, contentBounds, drawLayer, exportPdf, exportPng, exportPsd,
-  fitCanvasSize, flatten, genSize, imageCost, layerAt, loadImage, makeCanvas, makeLayer, newId, rasterizeLayer, renderText, toCanvasSize, undoPixels,
-  withNewPixels,
-  type CanvasDoc, type Frame, type Layer, type LayerProviderId, type ProviderCaps, type TextProps,
+  fitCanvasSize, flatten, genSize, hasAlpha, imageCost, layerAt, loadImage, makeCanvas, makeLayer, newId, rasterizeLayer, renderText, resizeFrame,
+  toCanvasSize, undoPixels, upscaleCost, withNewPixels, UPSCALE_TIERS,
+  type CanvasDoc, type Frame, type Layer, type LayerProviderId, type ProviderCaps, type TextProps, type UpscaleTier,
 } from '../lib/layers-doc'
 
 const PROVIDER_NAMES: Record<LayerProviderId, string> = { fal: 'fal', replicate: 'Replicate', kie: 'KIE' }
@@ -704,8 +704,11 @@ export function CanvasPage() {
   }, [run, patchLayer])
 
   const extract = useCallback(async (f: Frame, layer: Layer, text: string) => {
-    const objects = splitList(text)
-    if (!objects.length) { toast.error('Escribe qué objetos extraer, separados por comas.'); return }
+    const max = cap?.maxObjects || 10
+    const all = splitList(text)
+    if (!all.length) { toast.error('Escribe qué objetos extraer, separados por comas.'); return }
+    if (all.length > max) toast.message(`${PROVIDER_NAMES[provider]} extrae hasta ${max} objetos por vez: se usan los primeros ${max}.`)
+    const objects = all.slice(0, max)
     const out = await run('Extrayendo objetos…', f, { op: 'extract', image: layerImage(layer, f), objects })
     if (!out) return
     const added = out.canvases.map((c, i) => makeLayer(c, out.labels[i] || objects[i] || `Recorte ${i + 1}`))
@@ -719,7 +722,46 @@ export function CanvasPage() {
     setPanelFor(f.id)
     setMode('edit')
     toast.success(`${added.length} ${added.length === 1 ? 'capa nueva' : 'capas nuevas'} (${usd(out.cost)})`)
-  }, [run, patchFrame, select])
+  }, [run, patchFrame, select, cap, provider])
+
+  /**
+   * The same picture at a higher tier. 2K and 4K replace the layer and grow its viewport to the
+   * result's size; 8K is larger than a viewport can be, so it goes to the library at full size.
+   */
+  const upscaleLayer = useCallback(async (f: Frame, layer: Layer, tier: UpscaleTier) => {
+    setBusy(`Escalando «${layer.name}» a ${tier}…`)
+    try {
+      const result = await api.layers.run({ provider, op: 'upscale', resolution: tier, image: layerImage(layer, f), width: f.width, height: f.height })
+      const file = result.images[0]
+      const cost = usd(result.estimatedCost as number)
+      if (tier === '8K') {
+        await api.assets.importBase64(file.base64, file.mime || 'image/png', `${layer.name} 8K.png`, undefined, provider === 'kie' ? 'nano-banana-3-upscale' : 'google/nano-banana-3/upsample')
+        toast.success(`Imagen 8K guardada en la biblioteca (${cost})`)
+        return
+      }
+      const img = await loadImage(`data:${file.mime};base64,${file.base64}`)
+      const fit = fitCanvasSize(img.naturalWidth, img.naturalHeight)
+      const width = Math.max(f.width, fit.width)
+      const height = Math.round(width * f.height / f.width)
+      const canvas = toCanvasSize(img, width, height)
+      // A cutout must stay a cutout: if the result came back opaque, the layer's own alpha is put back
+      if (!layer.opaque && !hasAlpha(canvas)) {
+        const ctx = canvas.getContext('2d')!
+        ctx.globalCompositeOperation = 'destination-in'
+        ctx.drawImage(rasterizeLayer(layer, f), 0, 0, width, height)
+      }
+      patchFrame(f.id, (cur) => {
+        const grown = resizeFrame(cur, width, height)
+        return { ...grown, layers: grown.layers.map((l) => (l.id === layer.id ? withNewPixels(l, canvas, { text: undefined }) : l)) }
+      })
+      clearMask()
+      toast.success(`Capa escalada a ${width}×${height} (${cost})`)
+    } catch (err) {
+      toast.error(cleanError(err))
+    } finally {
+      setBusy('')
+    }
+  }, [api, provider, patchFrame, clearMask])
 
   const decompose = useCallback(async (f: Frame, layer: Layer, text: string) => {
     const descriptions = splitLines(text)
@@ -882,7 +924,7 @@ export function CanvasPage() {
   const modeAllowed = (m: Mode) => m === 'gen' || (!!frame && !frame.pending && (m === 'layer' || m === 'text' || (!!target && (m === 'edit' || (m === 'extract' ? !!cap?.extract : !!cap?.decompose)))))
   const activeMode: Mode = modeAllowed(mode) ? mode : 'gen'
   const unit = frame ? imageCost(provider, frame.width, frame.height) : 0
-  const extractCount = Math.max(1, splitList(prompt).length)
+  const extractCount = Math.max(1, Math.min(cap?.maxObjects || 10, splitList(prompt).length))
   const decomposeLines = splitLines(prompt).length
   const decomposeMin = cap?.decompose === 'native' ? 3 : 2
   const decomposeImages = decomposeLines >= decomposeMin ? decomposeLines : decomposeCount
@@ -1266,6 +1308,14 @@ export function CanvasPage() {
                 <button role="menuitem" className={menuItem} disabled={locked || noKey || menuNeedsAlpha || !menuLayer.prompt} title={menuLayer.prompt ? `Regenerar con: ${menuLayer.prompt}` : 'La capa aún no tiene un prompt'} onClick={() => menuDo(() => { void regenerate(menuFrame, menuLayer) })}><RefreshCw size={14} /> Regenerar</button>
                 <button role="menuitem" className={menuItem} disabled={locked || !cap?.extract} onClick={() => menuDo(() => setMode('extract'))}><Scissors size={14} /> Extraer objetos…</button>
                 <button role="menuitem" className={menuItem} disabled={locked || !cap?.decompose} onClick={() => menuDo(() => setMode('decompose'))}><SplitSquareVertical size={14} /> Convertir en capas…</button>
+                <p className="px-2.5 pt-1.5 pb-1 flex items-center gap-2 text-ink-muted" title={cap?.upscale ? 'Misma imagen a más resolución. 2K y 4K agrandan el viewport; 8K se guarda en la biblioteca.' : `${PROVIDER_NAMES[provider]} no escala con Nano Banana 3: usa fal o KIE`}><Maximize size={14} /> Escalar</p>
+                <div className="grid grid-cols-3 gap-1 px-1.5 pb-1">
+                  {UPSCALE_TIERS.map((tier) => (
+                    <button key={tier} role="menuitem" className="h-7 rounded-lg text-[11px] text-ink-muted border border-hairline hover:bg-surface-800 hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed" disabled={locked || noKey || !cap?.upscale} title={tier === '8K' ? 'Se guarda en la biblioteca a tamaño completo' : `Escalar la capa a ${tier}`} aria-label={`Escalar a ${tier}, ${usd(upscaleCost(provider, tier))}`} onClick={() => menuDo(() => { void upscaleLayer(menuFrame, menuLayer, tier) })}>
+                      {tier} <span className="font-mono text-ink-subtle">{usd(upscaleCost(provider, tier)).replace('≈ ', '')}</span>
+                    </button>
+                  ))}
+                </div>
                 <div className="my-1 border-t border-hairline" />
                 {menuFrame.layers.length > 1 && (
                   <>
@@ -1373,7 +1423,7 @@ export function CanvasPage() {
               ) : noKey ? (
                 <button className="text-[11px] text-amber-500 hover:underline" onClick={() => setPage('providers')}>Falta la API key de {PROVIDER_NAMES[provider]}</button>
               ) : needsAlpha && activeMode === 'edit' ? (
-                <span className="text-[11px] text-amber-500">{PROVIDER_NAMES[provider]} no devuelve transparencia: usa fal o Replicate</span>
+                <span className="text-[11px] text-amber-500">{PROVIDER_NAMES[provider]} no devuelve transparencia: usa otro proveedor</span>
               ) : null}
             </>
           ),

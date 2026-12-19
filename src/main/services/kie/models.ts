@@ -36,6 +36,21 @@ export const IMAGE_MODELS = [
   // kie.ai/nano-banana-3 (2026-12-09): 4 / 6 / 9 / 18 credits; up to 14 reference images in image_input
   { id: 'nano-banana-3', name: 'Nano Banana 3', cost: 0.02, unit: 'img', category: 'Google',
     prices: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 } },
+  // Added 2026-12-14 (docs.kie.ai/market/google). The docs only say "billed by resolution" / "per
+  // output image" / "per layer"; the figures are the Nano Banana 3 price card, per output image.
+  // Segment and layer decomposition are only used by the layer engine (services/layers/engine.ts).
+  { id: 'nano-banana-3-upscale', name: 'Nano Banana 3 Upscale', cost: 0.03, unit: 'img', category: 'Google',
+    prices: { '2K': 0.03, '4K': 0.045, '8K': 0.09 } },
+  { id: 'nano-banana-3-segment', name: 'Nano Banana 3 Segment', cost: 0.02, unit: 'img', category: 'Google',
+    prices: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 } },
+  { id: 'nano-banana-3-layer-decomposition', name: 'Nano Banana 3 Layers', cost: 0.02, unit: 'img', category: 'Google',
+    prices: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 } },
+  // kie.ai/seedream-5-5 (2026-12-14): 3.6 credits at 1K / 1.5K, 6.3 at 2K, 14.2 at 3K (3840×2160 at 16:9);
+  // image-to-image takes 1–10 references, each billed separately on top
+  { id: 'seedream/5-5-text-to-image', name: 'Seedream 5.5', cost: 0.018, unit: 'img', category: 'Seedream',
+    prices: { '1K': 0.018, '1.5K': 0.018, '2K': 0.0315, '3K': 0.071 } },
+  { id: 'seedream/5-5-image-to-image', name: 'Seedream 5.5 I2I', cost: 0.018, unit: 'img', category: 'Seedream',
+    prices: { '1K': 0.018, '1.5K': 0.018, '2K': 0.0315, '3K': 0.071 } },
   { id: 'seedream/5-pro-text-to-image', name: 'Seedream 5 Pro', cost: 0.06, unit: 'img', category: 'Seedream' },
   { id: 'seedream/5-pro-image-to-image', name: 'Seedream 5 Pro I2I', cost: 0.06, unit: 'img', category: 'Seedream' },
   { id: 'seedream-5-pro-text-to-image', name: 'Seedream 5 Pro', cost: 0.06, unit: 'img', category: 'Seedream' },
@@ -83,6 +98,12 @@ export const VIDEO_MODELS = [
     prices: { '720P': 0.085, '720p': 0.085 } },
   { id: 'kling-4.0/flash-keyframe-to-video', name: 'Kling 4.0 Flash', cost: 0.085, unit: 's', category: 'Kling',
     prices: { '720P': 0.085, '720p': 0.085 } },
+  // Kling 4.5 Preview (kie.ai/pricing, 2026-12-19): 8.8 / 35.4 credits/s at 480p / 1080p, same for
+  // text-to-video and image-to-video; billed on the output seconds. Audio is always generated.
+  ...['kling-4.5-preview/text-to-video', 'kling-4.5-preview/image-to-video'].map(id => ({
+    id, name: 'Kling 4.5 Preview', cost: 0.177, unit: 's', category: 'Kling',
+    prices: { '480p': 0.044, '1080p': 0.177, '480P': 0.044, '1080P': 0.177 },
+  })),
   { id: 'kling-3.0/video', name: 'Kling 3.0', cost: 18, unit: 's', category: 'Kling' },
   { id: 'kling/v25-turbo-text-to-video-pro', name: 'Kling 2.5 Turbo', cost: 10, unit: 's', category: 'Kling' },
   { id: 'grok-imagine/text-to-video', name: 'Grok Imagine', cost: 0.012, unit: 's', category: 'Grok' },
@@ -148,6 +169,21 @@ export const VIDEO_MODELS = [
       '720p': 0.044, '720p-audio': 0.06, '1080p': 0.088, '1080p-audio': 0.112,
     },
   })),
+  // PixVerse V7 (kie.ai/pricing, 2026-12-15): 7.2 / 14.2 / 28.4 / 53.4 credits/s at 480p / 720p /
+  // 1080p / 2K, same in every mode; audio free. Reference-to-video also bills the reference videos'
+  // seconds (output + inputs, rounded up, at most 90 billed seconds)
+  ...['pixverse-v7/text-to-video', 'pixverse-v7/image-to-video', 'pixverse-v7/reference-to-video'].map(id => ({
+    id, name: 'PixVerse V7', cost: 0.071, unit: 's', category: 'PixVerse',
+    prices: { '480p': 0.036, '720p': 0.071, '1080p': 0.142, '2k': 0.267, '480P': 0.036, '720P': 0.071, '1080P': 0.142, '2K': 0.267 },
+    ...(id.endsWith('/reference-to-video') ? { chargesVideoInput: true } : {}),
+  })),
+  // Muse Video 2.0 (Meta, kie.ai/pricing 2026-12-19): 6 credits/s, 720p only, with sound. The
+  // pricing table has a single per-second row; whether reference / previous video seconds are
+  // billed is not documented. /extend is the same model with previous_video set.
+  { id: 'muse/video-2-0', name: 'Muse Video 2', cost: 0.03, unit: 's', category: 'Meta',
+    prices: { '720p': 0.03, '720P': 0.03 } },
+  { id: 'muse/video-2-0/extend', name: 'Muse Video 2 Extend', cost: 0.03, unit: 's', category: 'Meta',
+    prices: { '720p': 0.03, '720P': 0.03 } },
   { id: 'omnihuman-1-5', name: 'OmniHuman 1.5', cost: 0.135, unit: 's', category: 'OmniHuman' },
   // OmniHuman 2.0: 14 credits/s, 720p, billed on the output length (= the driving audio, 4–300 s)
   { id: 'omnihuman-2-0', name: 'OmniHuman 2.0', cost: 0.07, unit: 's', category: 'OmniHuman' },

@@ -31,6 +31,8 @@ import { TitleBar } from './components/TitleBar'
 import { PanicButton } from './components/PanicButton'
 import { Toaster } from 'sonner'
 import { useResolvedTheme } from './lib/theme'
+import { isMiniWindow } from './lib/native-drag'
+import { MiniApp } from './components/MiniApp'
 
 const TOAST_STYLE = { background: 'rgb(var(--canvas))', color: 'rgb(var(--ink))', border: '1px solid rgb(var(--hairline))' }
 
@@ -178,4 +180,5 @@ function App() {
   )
 }
 
-export default App
+// The mini window (`?mini=1`) renders a compact shell instead of the full app
+export default isMiniWindow ? MiniApp : App

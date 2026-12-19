@@ -412,6 +412,34 @@ export const APIMART_VIDEO_MODELS: ApimartModelDef[] = [
     builder: 'seedance-2.5',
   },
   {
+    // docs.apimart.ai/en/api-reference/videos/seedance-2-6/generation (2026-12-19): API model
+    // "seedance-2-6" (the dotted "seedance-2.6" answers "Model not found"). Same request as
+    // Seedance 2.5, minus draft mode ("draft mode is not supported for seedance-2-6 yet") and 480p.
+    id: 'seedance-2-6',
+    name: 'seedance-2-6',
+    category: 'ByteDance',
+    type: 'video',
+    supportedTasks: ['T2V', 'I2V', 'FFLF', 'R2V', 'EDIT', 'EXTEND'],
+    durationMax: 30,
+    durationOptions: secs(4, 30),
+    resolutions: ['720p', '1080p', '4k'],
+    aspectRatios: ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportsAudio: true,
+    supportsAudioRef: true,
+    supportsVideoRef: true,
+    // apimart.ai/model/doubao-seedance-2-6 (2026-12-19), Gold tier (= list), per output second.
+    // With a reference video: (reference + output seconds) × the -input rate. Pre-charge
+    // estimates: the task settles by output tokens
+    pricing: [
+      { resolution: '720p', cost: 0.2527, costWithVideoInput: 0.1512 },
+      { resolution: '1080p', cost: 0.6221, costWithVideoInput: 0.3742 },
+      { resolution: '4k', cost: 1.0109, costWithVideoInput: 0.6221 },
+    ],
+    unit: 's',
+    apiModel: 'seedance-2-6',
+    builder: 'seedance-2.5',
+  },
+  {
     // MAGI-2 (Sand AI, announced 2026-11-24): docs.apimart.ai/es/api-reference/videos/magi-2/generation.
     // Always 1080p, 4-30 s, native audio. t2v, image-to-video (first + optional last frame) or
     // references (10 images, 5 videos / 5 audios of 30 s total). No edit / extend.
@@ -431,6 +459,30 @@ export const APIMART_VIDEO_MODELS: ApimartModelDef[] = [
     pricing: [{ resolution: '1080p', cost: 0.08 }],
     unit: 's',
     builder: 'magi-2',
+  },
+  {
+    // Muse Video 2.0 Ext (Meta): docs.apimart.ai/en/api-reference/videos/muse-video-ext/generation
+    // (2026-12-19). API model "muse-video-2-ext" (legacy alias "muse-video-ext"). 720p only,
+    // 4-30 s, optional audio. Text, first / first+last frame, references, edit and extend
+    // (renderer id suffix /edit, /extend); at most 10 attachments per request (frames included),
+    // videos up to 120 s each. Media are cited as @Image1 / @Video1 / @Audio1. No seed, no draft.
+    id: 'muse-video-2-ext',
+    name: 'Muse Video 2.0 Ext',
+    category: 'Meta',
+    type: 'video',
+    supportedTasks: ['T2V', 'I2V', 'FFLF', 'R2V', 'EDIT', 'EXTEND'],
+    durationMax: 30,
+    durationOptions: secs(4, 30),
+    resolutions: ['720p'],
+    aspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'],
+    supportsAudio: true,
+    supportsAudioRef: true,
+    supportsVideoRef: true,
+    // apimart.ai/model/muse-video and /api/pricing/model?model=muse-video-2-ext (2026-12-19),
+    // Gold tier (list 0.015): one rate per output second for every mode, audio on or off
+    pricing: [{ resolution: '720p', cost: 0.012 }],
+    unit: 's',
+    builder: 'muse-video',
   },
   {
     // minimax-hailuo-2.3/generation: first frame only, 6 or 10 s (1080p is 6 s only), no aspect
@@ -835,6 +887,32 @@ export const APIMART_VIDEO_MODELS: ApimartModelDef[] = [
     builder: 'pixverse-v6',
   },
   {
+    // pixverse-v7/generation: one model, the mode follows the media (text; one image in
+    // image_urls; Fusion with image/video/audio_references up to 30/5/5, cited as "@name ").
+    // 3-60 s, 480p-2k. apimart.ai/model/pixverse-v7 (2026-12-15), current "Gold" price; audio
+    // is free (list price 0.036 / 0.071 / 0.142 / 0.267).
+    id: 'pixverse-v7',
+    name: 'PixVerse V7',
+    category: 'Pixverse',
+    type: 'video',
+    supportedTasks: ['T2V', 'I2V', 'R2V'],
+    durationMax: 60,
+    durationOptions: secs(3, 60),
+    resolutions: ['480p', '720p', '1080p', '2k'],
+    aspectRatios: ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3'],
+    supportsAudio: true,
+    supportsVideoRef: true,
+    supportsAudioRef: true,
+    pricing: [
+      { resolution: '480p', cost: 0.0288 },
+      { resolution: '720p', cost: 0.0568 },
+      { resolution: '1080p', cost: 0.1136 },
+      { resolution: '2k', cost: 0.2136 },
+    ],
+    unit: 's',
+    builder: 'pixverse-v7',
+  },
+  {
     // omni-flash-ext/generation: duration 4/6/8/10, 1 image (frame) or 1/3 images (reference),
     // one reference video. Billed per generation (720p 4 s $0.25 … 10 s $0.40); the per-second
     // figures here are the 10 s price / 10, the renderer uses the real table.
@@ -923,6 +1001,30 @@ export const APIMART_VIDEO_MODELS: ApimartModelDef[] = [
     ],
     unit: 's',
     builder: 'kling-v4',
+  },
+  {
+    // Kling 4.5 Preview: docs.apimart.ai/en/api-reference/videos/kling-v4.5-preview/generation
+    // (2026-12-19). Text-to-video or first / first+last frame only: no references, edit or
+    // extend. 480p / 1080p (anything else is a 400), 3-45 s, audio always on (no switch).
+    // aspect_ratio applies to text-to-video only. No draft mode.
+    id: 'kling-v4.5-preview',
+    name: 'Kling 4.5 Preview',
+    category: 'Kling',
+    type: 'video',
+    supportedTasks: ['T2V', 'I2V', 'FFLF'],
+    durationMax: 45,
+    durationOptions: secs(3, 45),
+    resolutions: ['480p', '1080p'],
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportsAudio: true,
+    // apimart.ai/model/kling-v4-5-preview and /api/pricing/model?model=kling-v4.5-preview
+    // (2026-12-19), Gold tier (list 0.0588 / 0.2206), same rate for text and image-to-video
+    pricing: [
+      { resolution: '480p', cost: 0.0529 },
+      { resolution: '1080p', cost: 0.1985 },
+    ],
+    unit: 's',
+    builder: 'kling-v4.5-preview',
   },
   {
     // Vidu Q4 Preview: I2V (one first frame) or R2V (1-15 images + up to 3 MP3s). No T2V.

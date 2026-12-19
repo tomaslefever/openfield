@@ -26,6 +26,7 @@ export const MODEL_NAMES: Record<string, string> = {
   'fal-ai/xai-tts': 'xAI TTS',
   'xai/tts/v1': 'xAI TTS',
   'fal-ai/gemini-3.1-flash-tts': 'Gemini 3.1 Flash TTS',
+  'google/gemini-3.8-flash-tts': 'Gemini 3.8 Flash TTS',
   'fal-ai/elevenlabs/tts': 'ElevenLabs TTS (Fal)',
   'google/gemini-3.1-flash-tts': 'Gemini 3.1 Flash TTS',
   'f5-tts': 'F5-TTS',

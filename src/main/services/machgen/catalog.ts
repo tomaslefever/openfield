@@ -279,6 +279,71 @@ export const MACHGEN_MODELS: MachgenModelDef[] = [
     ],
   },
   {
+    // Kling 4.5 Preview — https://www.machgen.ai/docs/rest_api/models/kling (2026-12-19).
+    // Text or keyframes (start, end or both; an end frame alone is allowed), 3–45 s, native sound
+    // with no audio switch. Output is 1080p, or a 480p draft (`draft: true`) whose 1080p final is
+    // requested within 14 days with `draft_source_task_id` and billed separately. Frames are
+    // cited as @image1 / @image2. Billed on the delivered length rounded up to whole seconds.
+    // Smart duration (-1) is never sent: MachGen reserves 45 s for it.
+    id: 'Kling-v4.5-preview',
+    name: 'Kling 4.5 Preview (MachGen)',
+    category: 'Kling',
+    hosting: 'Partner',
+    supportedTasks: ['T2V', 'I2V'],
+    supportsT2V: true,
+    supportsI2V: true,
+    supportsEndFrame: true,
+    supportsLoneEndFrame: true,
+    supportsR2V: false,
+    supportsUpscale: false,
+    supportsDraft: true,
+    draftOnly480p: true,
+    bareVideoConfig: true,
+    billsWholeSeconds: true,
+    allowedHeights: [1080, 480],
+    allowedAspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', 'adaptive'],
+    // The docs list the ratios for text to video only; in I2V the first image sets the framing
+    allowedAspectRatiosByTask: { I2V: [] },
+    allowedDurations: Array.from({ length: 43 }, (_, i) => 3 + i), // 3..45 s, 1 s steps
+    defaultFps: 24,
+    // machgen.ai/pricing (2026-12-19)
+    prices: [
+      { resolution: '480p', height: 480, costPerSec: 0.049 },
+      { resolution: '1080p', height: 1080, costPerSec: 0.197 },
+    ],
+  },
+  {
+    // Muse Video 2.0 (Meta) — https://www.machgen.ai/docs/rest_api/models/muse-2 (2026-12-19).
+    // Early access, gated per account. T2V, or R2V with at least one reference: up to 20 images,
+    // 5 videos (4–30 s each, 30 s in total) and 5 audios (up to 30 s), cited as @Image1 / @Video1 /
+    // @Audio1 with no subject maps. Images guide the scene: no first or last frame. 720p, 4–30 s.
+    // No draft mode. machgen.ai/pricing (2026-12-19): $0.04/s during a promotion with no stated
+    // end date ($0.08/s after it). Input video is billed at the same rate, each clip rounded up
+    // to a whole second.
+    id: 'Muse-Video-2.0',
+    name: 'Muse Video 2.0 (MachGen)',
+    category: 'Meta',
+    hosting: 'Partner',
+    supportedTasks: ['T2V', 'R2V'],
+    supportsT2V: true,
+    supportsI2V: false,
+    supportsEndFrame: false,
+    supportsR2V: true,
+    supportsVideoRef: true,
+    supportsAudioRef: true,
+    supportsUpscale: false,
+    bareVideoConfig: true,
+    inputVideoSameRate: true,
+    maxImageRefs: 20,
+    maxVideoRefs: 5,
+    maxAudioRefs: 5,
+    allowedHeights: [720],
+    allowedAspectRatios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'],
+    allowedDurations: Array.from({ length: 27 }, (_, i) => 4 + i), // 4..30 s, 1 s steps
+    defaultFps: 24,
+    prices: [{ resolution: '720p', height: 720, costPerSec: 0.04 }],
+  },
+  {
     id: 'Vidu-Q3',
     name: 'Vidu-Q3 (MachGen)',
     category: 'Vidu',
@@ -764,6 +829,34 @@ export const MACHGEN_MODELS: MachgenModelDef[] = [
     ],
   },
   {
+    // Muse Image 2.0 (Meta) — https://www.machgen.ai/docs/rest_api/models/muse-2 (2026-12-19).
+    // Early access, gated per account. T2I, or I2I with 1 to 10 images. The size is a
+    // (width, height) pair from the model's `sizes` list, which the docs do not print: it is
+    // read from GET /api/v0/models at submit time (sizesFromApi) and 1024x1024, the only pair
+    // the docs show, is the fallback. machgen.ai/pricing (2026-12-19): one per-image rate for
+    // 1K and 2K, reference images included.
+    id: 'Muse-Image-2.0',
+    name: 'Muse Image 2.0 (MachGen)',
+    category: 'Meta',
+    hosting: 'Partner',
+    supportedTasks: ['T2I', 'I2I'],
+    supportsT2I: true,
+    supportsI2I: true,
+    supportsUpscale: false,
+    maxImageRefs: 10,
+    allowedHeights: [1024, 2048],
+    // Not sent: the ratio comes from the (width, height) pair. The docs list no ratios for it.
+    allowedAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+    allowedDurations: [],
+    allowedSizes: [[1024, 1024]],
+    sizesFromApi: true,
+    defaultFps: 0,
+    prices: [
+      { resolution: '1K', height: 1024, cost: 0.005 },
+      { resolution: '2K', height: 2048, cost: 0.005 },
+    ],
+  },
+  {
     id: 'Nano-Banana-Pro',
     name: 'Nano-Banana-Pro (MachGen)',
     category: 'Google',
@@ -909,6 +1002,10 @@ const ALIASES: Record<string, string> = {
   'kling-3-0': 'Kling-v3',
   'wan-3-0': 'Alibaba-Wan-3.0',
   'wan-4-0': 'HappyWan',
+  'kling-4-5-preview': 'Kling-v4.5-preview',
+  'kling-v4-5-preview': 'Kling-v4.5-preview',
+  'muse-video-2-0': 'Muse-Video-2.0',
+  'muse-image-2-0': 'Muse-Image-2.0',
   'flux-dev': 'FLUX.2-dev',
   'flux-schnell': 'FLUX.2-dev',
   'flux-2-pro': 'FLUX.2-dev',

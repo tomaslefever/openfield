@@ -14,6 +14,7 @@ import { DraftFinalizeButton, isSeedanceDraft } from '../models/DraftFinalizeBut
 import { UpscaleVideoButton } from './UpscaleVideoButton'
 import { AssetReferences, type ResolvedRef } from './AssetReferences'
 import { LightboxVideo } from './LightboxVideo'
+import { markAssetSeen } from '../../stores/workspace-store'
 
 export interface AssetDetailAction {
   icon: LucideIcon
@@ -164,6 +165,13 @@ export function AssetDetailModal({
   useEffect(() => {
     setZoom(1); setPan({ x: 0, y: 0 }); setPromptExpanded(false); setConfirmDelete(false); setRefPreview(null); setMenuOpen(false)
   }, [asset.id, src])
+
+  // Opening a finished generation here is what counts as having seen it (also when it
+  // finishes while open). Clears its "new" mark in the grids and the workspace selector.
+  useEffect(() => {
+    void markAssetSeen(asset)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asset.id, asset.localPath, asset.filePath, asset.seenAt])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

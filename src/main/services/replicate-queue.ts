@@ -11,6 +11,7 @@ import { ReplicateApiClient, getReplicateModel, resolveReplicateModelId, P_VIDEO
 import { pVideo2Kind, buildPVideo2Input, validatePVideo2Input, type MediaRef } from './pruna/inputs'
 import { isJpegOrPng, toJpegOrPng } from './image-format'
 import { registerRecoverableProvider, readApiKey, canAutoResume, RemoteJobFailedError, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
+import { pixverseV7Prompt } from './pixverse-v7'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -74,11 +75,12 @@ async function replicateMediaUri(ref: MediaRef, fallbackMime: string): Promise<s
 
 /** Replicate recommends its files API over data URIs for anything larger than 1 MB */
 const MAX_INLINE_BYTES = 1024 * 1024
-/** Image inputs of Kling 4.0, which takes only jpg/jpeg/png */
+/** Image inputs of Kling 4.0 / 4.5 Preview, which take only jpg/jpeg/png */
 const KLING_V4_IMAGE_KEYS = new Set(['start_image', 'end_image', 'middle_images', 'reference_images'])
+const KLING_JPEG_PNG_MODELS = new Set(['kwaivgi/kling-v4.0', 'kwaivgi/kling-v4.5-preview'])
 
 /**
- * Final pass over a prediction input: Kling 4.0 images that are not JPG/PNG are converted to PNG,
+ * Final pass over a prediction input: Kling 4.0 / 4.5 images that are not JPG/PNG are converted to PNG,
  * and data URIs over 1 MB are uploaded to Replicate's files API and replaced by their URL (on an
  * upload error the data URI is kept, as before).
  */
@@ -89,7 +91,7 @@ async function prepareInputMedia(client: ReplicateApiClient, apiModel: string, i
     let mime = m[1] || 'application/octet-stream'
     let buffer: Buffer = Buffer.from(m[2], 'base64')
     let converted = false
-    if (apiModel === 'kwaivgi/kling-v4.0' && KLING_V4_IMAGE_KEYS.has(key) && !isJpegOrPng(buffer)) {
+    if (KLING_JPEG_PNG_MODELS.has(apiModel) && KLING_V4_IMAGE_KEYS.has(key) && !isJpegOrPng(buffer)) {
       ;({ buffer, mime } = await toJpegOrPng(buffer))
       converted = true
     }
@@ -185,6 +187,10 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
     switch (apiModelId(id)) {
       case 'kwaivgi/kling-v3-video': return this.buildKlingV3Input(payload, media)
       case 'kwaivgi/kling-v4.0': return this.buildKlingV4Input(payload, media)
+      case 'pixverse/pixverse-v7': return this.buildPixverseV7Input(payload, media)
+      case 'kwaivgi/kling-v4.5-preview': return this.buildKlingV45PreviewInput(payload, media)
+      case 'bytedance/seedance-2.6':
+      case 'bytedance/seedance-2.6-flash': return this.buildSeedance26Input(payload, media, apiModelId(id) === 'bytedance/seedance-2.6-flash')
       case 'minimax/h3-lite':
       case 'minimax/h3-highspeed': return this.buildMinimaxH3Input(payload, media, apiModelId(id) === 'minimax/h3-lite')
       case 'google/veo-3.1-lite':
@@ -199,6 +205,43 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
       case 'krea/krea-3': return this.buildKrea3Input(payload, media)
     }
     return null
+  }
+
+  /**
+   * PixVerse V7: the first frame alone animates (`image`, the output follows its ratio); attached
+   * images, videos and audios are references, cited in upload order as @image1 / @video1 /
+   * @audio1. 480p–2k, 1–60 s (3–60 on the other providers), optional audio. No last frame.
+   */
+  private buildPixverseV7Input(payload: any, m: Media): Record<string, any> {
+    if (m.lastFrame) throw new Error('PixVerse V7 no admite último fotograma: usa un primer fotograma o referencias.')
+    const prompt = pixverseV7Prompt(payload.prompt)
+    if (!prompt) throw new Error('PixVerse V7 requiere un prompt.')
+    const res = String(payload.resolution || '').toLowerCase().replace('-audio', '')
+    const input: Record<string, any> = {
+      prompt,
+      quality: ['480p', '720p', '1080p', '2k'].includes(res) ? res : '720p',
+      duration: clampInt(payload.duration, 1, 60, 5),
+      generate_audio_switch: !!payload.sound && payload.sound !== 'off',
+    }
+    const ratios = ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3']
+    const aspect = String(payload.aspectRatio || '')
+    if (m.firstFrame && !m.images.length && !m.videos.length && !m.audios.length) {
+      input.image = m.firstFrame
+      return input
+    }
+    const images = [...(m.firstFrame ? [m.firstFrame] : []), ...m.images]
+    if (images.length || m.videos.length) {
+      if (images.length > 30) throw new Error('PixVerse V7 admite como máximo 30 imágenes de referencia.')
+      if (m.videos.length > 5 || m.audios.length > 5) throw new Error('PixVerse V7 admite como máximo 5 videos y 5 audios de referencia (30 s en total por tipo).')
+      if (images.length) input.reference_images = images
+      if (m.videos.length) input.reference_videos = m.videos
+      if (m.audios.length) input.reference_audios = m.audios
+      input.aspect_ratio = aspect === 'auto' || aspect === 'adaptive' ? 'auto' : ratios.includes(aspect) ? aspect : 'auto'
+      return input
+    }
+    if (m.audios.length) throw new Error('PixVerse V7: los audios de referencia necesitan al menos una imagen o un video de referencia.')
+    input.aspect_ratio = ratios.includes(aspect) ? aspect : '16:9'
+    return input
   }
 
   /** Kling 3.0 (kwaivgi): start / end frame; mode standard (720p), pro (1080p) or 4k; 3–15 s */
@@ -244,6 +287,77 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
     // The aspect ratio comes from the frames when there are any
     if (!framed && ['16:9', '9:16', '1:1', '21:9'].includes(payload.aspectRatio)) input.aspect_ratio = payload.aspectRatio
     if (payload.duration) input.duration = clampInt(payload.duration, 3, 30, 5)
+    return input
+  }
+
+  /**
+   * Kling 4.5 Preview (kwaivgi): text, or a start frame (+ end frame), cited in the prompt as
+   * @image_1 / @image_2. 480p or 1080p, 3–45 s. No references, no audio switch.
+   */
+  private buildKlingV45PreviewInput(payload: any, m: Media): Record<string, any> {
+    // The composer writes @image1; the model expects @image_1
+    const prompt = String(payload.prompt || '').replace(/@image[_ ]?(\d+)\b/gi, '@image_$1').trim()
+    if (!prompt) throw new Error('Kling 4.5 Preview requiere un prompt.')
+    if (m.videos.length || m.audios.length) throw new Error('Kling 4.5 Preview no admite videos ni audios de referencia: solo primer y último fotograma.')
+    if (m.images.length > (m.firstFrame ? 0 : 1)) throw new Error('Kling 4.5 Preview no admite imágenes de referencia: solo primer y último fotograma.')
+    const start = m.firstFrame || m.images[0]
+    if (m.lastFrame && !start) throw new Error('Kling 4.5 Preview: el último fotograma necesita un primer fotograma.')
+    const input: Record<string, any> = {
+      prompt,
+      resolution: String(payload.resolution || '').toLowerCase() === '480p' ? '480p' : '1080p',
+      duration: clampInt(payload.duration, 3, 45, 5),
+    }
+    if (start) input.start_image = start
+    if (m.lastFrame) input.end_image = m.lastFrame
+    // The aspect ratio comes from the frames when there are any
+    if (!start && ['16:9', '9:16', '1:1', '21:9'].includes(payload.aspectRatio)) input.aspect_ratio = payload.aspectRatio
+    return input
+  }
+
+  /**
+   * Seedance 2.6 / 2.6 Flash (bytedance): any attached image, video or audio → references, cited
+   * as [Image1] / [Video1] / [Audio1] (a first frame joins the reference images, after them);
+   * else first (+ last) frame, which requires the adaptive ratio; else text. 2.6 renders 720p or
+   * 4k, Flash 720p or 1080p; up to 30 s, -1 lets the model pick the length.
+   */
+  private buildSeedance26Input(payload: any, m: Media, flash: boolean): Record<string, any> {
+    const name = flash ? 'Seedance 2.6 Flash' : 'Seedance 2.6'
+    // The composer writes @image1 / @video1 / @audio1 (also @Image 1, @image_1)
+    const prompt = String(payload.prompt || '')
+      .replace(/@(image|video|audio)[_ ]?(\d+)\b/gi, (_m, kind: string, n: string) => `[${kind[0].toUpperCase()}${kind.slice(1).toLowerCase()}${n}]`)
+      .trim()
+    const res = String(payload.resolution || '').toLowerCase()
+    const auto = Number(payload.duration) === -1 || payload.duration === 'auto'
+    const input: Record<string, any> = {
+      prompt,
+      resolution: flash ? (res === '1080p' ? '1080p' : '720p') : (res === '4k' ? '4k' : '720p'),
+      duration: auto ? -1 : clampInt(payload.duration, 1, 30, 5),
+      generate_audio: payload.sound !== false && payload.sound !== 'off',
+    }
+    const ratios = ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9']
+    const aspect = String(payload.aspectRatio || '')
+    if (m.images.length || m.videos.length || m.audios.length) {
+      if (m.lastFrame) throw new Error(`${name} no admite último fotograma junto con referencias.`)
+      const images = [...m.images, ...(m.firstFrame ? [m.firstFrame] : [])]
+      if (images.length > 30) throw new Error(`${name} admite como máximo 30 imágenes de referencia.`)
+      if (m.videos.length > 10 || m.audios.length > 10) throw new Error(`${name} admite como máximo 10 videos y 10 audios de referencia (30 s en total por tipo).`)
+      if (m.audios.length && !images.length && !m.videos.length) throw new Error(`${name}: los audios de referencia necesitan al menos una imagen o un video de referencia.`)
+      if (images.length) input.reference_images = images
+      if (m.videos.length) input.reference_videos = m.videos
+      if (m.audios.length) input.reference_audios = m.audios
+      input.aspect_ratio = ratios.includes(aspect) ? aspect : 'adaptive'
+      return input
+    }
+    if (m.firstFrame) {
+      input.image = m.firstFrame
+      if (m.lastFrame) input.last_frame_image = m.lastFrame
+      // First/last-frame generation requires the adaptive ratio
+      input.aspect_ratio = 'adaptive'
+      return input
+    }
+    if (m.lastFrame) throw new Error(`${name}: el último fotograma necesita un primer fotograma.`)
+    if (!prompt) throw new Error(`${name} requiere un prompt o una referencia.`)
+    input.aspect_ratio = aspect === 'adaptive' ? 'adaptive' : ratios.includes(aspect) ? aspect : '16:9'
     return input
   }
 

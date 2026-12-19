@@ -17,7 +17,7 @@ import {
   KeyRound,
   Settings,
 } from 'lucide-react'
-import { useWorkspaceStore } from '../stores/workspace-store'
+import { useWorkspaceStore, byLastGeneration } from '../stores/workspace-store'
 import type { Page } from '../stores/app-store'
 import { srcUrl } from '../services/file-url'
 
@@ -52,8 +52,13 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
     const unsub = api?.on?.('assets:changed', () => {
       load()
     })
+    // A finished generation moves its workspace to the front and adds a "new" mark
+    const unsubDone = api?.on?.('openfield:task:completed', () => {
+      load()
+    })
     return () => {
       unsub?.()
+      unsubDone?.()
     }
   }, [load])
 
@@ -129,7 +134,7 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
     // Sort
     list.sort((a, b) => {
       if (sortBy === 'updated') {
-        return (b.updatedAt || 0) - (a.updatedAt || 0)
+        return byLastGeneration(a, b)
       }
       if (sortBy === 'created') {
         return (b.createdAt || 0) - (a.createdAt || 0)
@@ -291,7 +296,7 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 className="bg-transparent text-xs text-surface-200 font-medium outline-none cursor-pointer pr-1"
               >
-                <option value="updated" className="bg-surface-900 text-surface-200">Más recientes</option>
+                <option value="updated" className="bg-surface-900 text-surface-200">Última generación</option>
                 <option value="created" className="bg-surface-900 text-surface-200">Más antiguos</option>
                 <option value="name_asc" className="bg-surface-900 text-surface-200">Nombre (A - Z)</option>
                 <option value="name_desc" className="bg-surface-900 text-surface-200">Nombre (Z - A)</option>
@@ -357,9 +362,11 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
             const isBusy = busyId === ws.id
             const color = ws.color || '#3b82f6'
             const initial = (ws.name || 'W').charAt(0).toUpperCase()
-            const dateStr = ws.updatedAt
-              ? new Date(ws.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+            const shownDate = ws.lastGeneratedAt || ws.updatedAt
+            const dateStr = shownDate
+              ? new Date(shownDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
               : 'Reciente'
+            const unseen = ws.unseenCount || 0
             const bgImage = srcUrl(ws.lastImageUrl)
 
             return (
@@ -458,6 +465,18 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
                               <p className="text-[11px] text-surface-400 truncate drop-shadow-sm">
                                 {dateStr}
                               </p>
+                              {unseen > 0 && (
+                                <>
+                                  <span className="text-surface-600 text-[10px]">·</span>
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-surface-200 drop-shadow-sm"
+                                    title={unseen === 1 ? '1 generación sin ver' : `${unseen} generaciones sin ver`}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-accent-500" />
+                                    {unseen} {unseen === 1 ? 'nueva' : 'nuevas'}
+                                  </span>
+                                </>
+                              )}
                               {ws.id === activeId && (
                                 <>
                                   <span className="text-surface-600 text-[10px]">·</span>

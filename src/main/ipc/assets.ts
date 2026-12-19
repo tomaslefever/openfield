@@ -1,4 +1,4 @@
-import { shell, dialog, BrowserWindow } from 'electron'
+import { app, shell, dialog, BrowserWindow, nativeImage } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
 function createZipArchive(options: any) {
@@ -19,7 +19,7 @@ function createZipArchive(options: any) {
 }
 import type { IpcContext } from './context'
 import { getAssetManager } from '../services/asset-manager'
-import { getActiveWorkspaceId } from '../services/workspace-service'
+import { getActiveWorkspaceId, markAssetSeen } from '../services/workspace-service'
 import { makePlayableAudio } from '../services/asset-file'
 import { readExportSettings, exportExtension, exportDialogFilter, imageFormatFromName, prepareExportFile, downloadToTemp, removeTemp } from '../services/asset-export'
 
@@ -56,6 +56,30 @@ function cleanFilePath(rawPath: string): string {
   return path.normalize(clean)
 }
 
+function localAssetPath(asset: any): string | null {
+  if (!asset) return null
+  const usable = (p: any) => (typeof p === 'string' && p && !p.startsWith('__error__') && !p.startsWith('http') ? p : null)
+  const raw = usable(asset.local_path) || usable(asset.localPath) || usable(asset.file_path) || usable(asset.filePath)
+  return raw ? cleanFilePath(raw) : null
+}
+
+// startDrag needs a non-empty icon. The shell thumbnail covers images and videos;
+// it is raced against a short timeout so the drag starts while the button is still down.
+async function dragIcon(filePath: string) {
+  try {
+    const thumb = await Promise.race([
+      nativeImage.createThumbnailFromPath(filePath, { width: 96, height: 96 }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
+    ])
+    if (thumb && !thumb.isEmpty()) return thumb
+  } catch {}
+  for (const base of [app.getAppPath(), process.resourcesPath]) {
+    const icon = nativeImage.createFromPath(path.join(base, 'resources', 'icon.png'))
+    if (!icon.isEmpty()) return icon.resize({ width: 64 })
+  }
+  return nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')
+}
+
 export function registerAssetsHandlers({ handle }: IpcContext) {
   handle('assets:list', (_e, query?: any) => getAssetManager().queryAssets(query || {}))
 
@@ -69,6 +93,14 @@ export function registerAssetsHandlers({ handle }: IpcContext) {
 
   handle('assets:toggleFavorite', (_e, id: string) => {
     const result = getAssetManager().toggleFavorite(id)
+    if (result) notifyAssetUpdated(result)
+    return result
+  })
+
+  // Opening an asset in the viewer clears its "new" mark. Only an actual change is broadcast.
+  handle('assets:markSeen', (_e, id: string) => {
+    if (!id || !markAssetSeen(id)) return null
+    const result = getAssetManager().getAsset(id)
     if (result) notifyAssetUpdated(result)
     return result
   })
@@ -346,6 +378,26 @@ export function registerAssetsHandlers({ handle }: IpcContext) {
       shell.openPath(dir)
     }
     return true
+  })
+
+  // Native OS file drag: lets asset cards be dropped straight into another app
+  // (DaVinci Resolve's media pool or timeline, Explorer, Premiere...). Only files
+  // that belong to assets are draggable; ids without a local file are skipped.
+  handle('assets:startDrag', async (event, ids: string[]) => {
+    const files: string[] = []
+    for (const id of Array.isArray(ids) ? ids.slice(0, 200) : []) {
+      const filePath = localAssetPath(getAssetManager().getAsset(id))
+      if (filePath && fs.existsSync(filePath) && !files.includes(filePath)) files.push(filePath)
+    }
+    if (files.length === 0) return false
+    const icon = await dragIcon(files[0])
+    try {
+      event.sender.startDrag({ file: files[0], files, icon })
+      return true
+    } catch (err) {
+      console.warn('[Assets] startDrag failed:', err)
+      return false
+    }
   })
 
   handle('assets:recent', (_e, limit?: number) => getAssetManager().getRecentAssets(limit || 20))

@@ -71,14 +71,15 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     extraReferenceImageCost: 0.08,
   },
   // FLUX 3 Max (fal Research + Black Forest Labs): launch promo $0.0425/s 720p, $0.0725/s 1080p
-  // until 2026-11-07; list price from 2026-11-08: $0.17/s 720p, $0.29/s 1080p (720p shown here)
+  // until 2026-11-07; list price from 2026-11-08: $0.17/s 720p, $0.29/s 1080p, $0.40/s 2K, $0.80/s 4K
+  // (720p shown here; the higher tiers are upscaled from the 720p generation)
   {
     id: 'blackforestlabs/flux-3-max/text-to-video',
     name: 'FLUX 3 Max',
     category: 'Flux',
     type: 'video',
     costPerSecond: FLUX3_MAX_COST_720P,
-    resolutions: ['720p', '1080p'],
+    resolutions: ['720p', '1080p', '2K', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
   },
   {
@@ -87,7 +88,7 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     category: 'Flux',
     type: 'video',
     costPerSecond: FLUX3_MAX_COST_720P,
-    resolutions: ['720p', '1080p'],
+    resolutions: ['720p', '1080p', '2K', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
   },
   {
@@ -96,7 +97,7 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     category: 'Flux',
     type: 'video',
     costPerSecond: FLUX3_MAX_COST_720P,
-    resolutions: ['720p', '1080p'],
+    resolutions: ['720p', '1080p', '2K', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
   },
   // FLUX 3.1 Video (2026-12-09): 5–20 s with audio. Text / image-to-video $0.12/s 720p, $0.22 1080p,
@@ -129,6 +130,13 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     resolutions: ['720p', '1080p', '1440p', '4K'],
     aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'],
   },
+  // FLUX 3.1 Video Fast (2026-12-10): same inputs as FLUX 3.1 Video, cheaper and faster. Text-to-video
+  // $0.10/s 720p, $0.20 1080p, $0.26 1440p, $0.39 4K; reference-to-video $0.11 / $0.21 / $0.28 /
+  // $0.42 (references not billed). Launch promo: 50% off until 2026-12-23 08:00 UTC, then 25% off
+  // until 2027-01-06 08:00 UTC. 720p list price shown here
+  { id: 'blackforestlabs/flux-3.1/fast/text-to-video', name: 'FLUX 3.1 Video Fast', category: 'Flux', type: 'video', costPerSecond: 0.10, resolutions: ['720p', '1080p', '1440p', '4K'], aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'] },
+  { id: 'blackforestlabs/flux-3.1/fast/image-to-video', name: 'FLUX 3.1 Video Fast I2V', category: 'Flux', type: 'video', costPerSecond: 0.10, resolutions: ['720p', '1080p', '1440p', '4K'], aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'] },
+  { id: 'blackforestlabs/flux-3.1/fast/reference-to-video', name: 'FLUX 3.1 Video Fast Reference', category: 'Flux', type: 'video', costPerSecond: 0.11, resolutions: ['720p', '1080p', '1440p', '4K'], aspectRatios: ['auto', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'] },
   // Kling 4.0 Flash (fal.ai/models/kling/v4/flash/*, Nov 2026): 720p only, 3–20 s.
   // $0.094/s; with reference videos (and video-to-video) $0.063/s billed on output + max(input, output) seconds
   {
@@ -248,6 +256,28 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     resolutions: ['720p', '1080p'],
     aspectRatios: ['auto', '16:9', '9:16', '1:1', '21:9'],
   },
+  // Kling 4.5 Preview (fal.ai/models/kling/v4.5-preview/*, 2026-12-14): 3–45 s. $0.197/s at 1080p,
+  // $0.049/s at 480p (Draft Mode: the result carries a draft_id that /draft-to-video turns into the
+  // 1080p video within 14 days for $0.197/s; that endpoint is not integrated). 1080p shown here
+  {
+    id: 'kling/v4.5-preview/text-to-video',
+    name: 'Kling 4.5 Preview',
+    category: 'Kling',
+    type: 'video',
+    costPerSecond: 0.197,
+    resolutions: ['1080p', '480p'],
+    aspectRatios: ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+  },
+  // Start frame, end frame or both; no aspect_ratio input (the output follows the frames)
+  {
+    id: 'kling/v4.5-preview/image-to-video',
+    name: 'Kling 4.5 Preview I2V',
+    category: 'Kling',
+    type: 'video',
+    costPerSecond: 0.197,
+    resolutions: ['1080p', '480p'],
+    aspectRatios: [],
+  },
   // OpenAI
   {
     id: 'openai/gpt-image-2',
@@ -298,6 +328,20 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     editId: 'google/nano-banana-2.1/edit',
     aspectField: 'aspect_ratio',
     supportsResolution: true,
+    editImageField: 'image_urls',
+  },
+  {
+    // Muse Image 2 (Meta, fal.ai/models/meta/muse-image-2, 2026-12-16): $0.01 per image, about
+    // 2.4 MP from a free "width:height" aspect_ratio (1:4 to 4:1); edit takes 1–10 images
+    id: 'meta/muse-image-2',
+    name: 'Muse Image 2',
+    category: 'Meta',
+    type: 'image',
+    costPerImage: 0.01,
+    resolutions: [],
+    aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'],
+    editId: 'meta/muse-image-2/edit',
+    aspectField: 'aspect_ratio',
     editImageField: 'image_urls',
   },
   {
@@ -513,9 +557,36 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
   { id: 'bytedance/seedance-2.5/us/text-to-video', name: 'Seedance 2.5', category: 'ByteDance', type: 'video', costPerSecond: 0.473, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
   { id: 'bytedance/seedance-2.5/us/image-to-video', name: 'Seedance 2.5 I2V', category: 'ByteDance', type: 'video', costPerSecond: 0.473, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
   { id: 'bytedance/seedance-2.5/us/reference-to-video', name: 'Seedance 2.5 Reference', category: 'ByteDance', type: 'video', costPerSecond: 0.473, resolutions: ['480p', '720p', '1080p'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  // Seedance 2.6 (fal.ai/models/bytedance/seedance-2.6/*, 2026-12-18): 4–30 s, 720p / 1080p / 4k (no
+  // 480p, no draft or Flash on fal). Token-metered: $0.0226 / $0.0248 / $0.0100 per 1K tokens →
+  // ~$0.488 / $1.205 / $1.944 per output second at 16:9 (720p here). With a video reference
+  // $0.0136 / $0.0148 / $0.0062 per 1K tokens on input + output seconds
+  { id: 'bytedance/seedance-2.6/text-to-video', name: 'Seedance 2.6', category: 'ByteDance', type: 'video', costPerSecond: 0.488, resolutions: ['720p', '1080p', '4k'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'bytedance/seedance-2.6/image-to-video', name: 'Seedance 2.6 I2V', category: 'ByteDance', type: 'video', costPerSecond: 0.488, resolutions: ['720p', '1080p', '4k'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'bytedance/seedance-2.6/reference-to-video', name: 'Seedance 2.6 Reference', category: 'ByteDance', type: 'video', costPerSecond: 0.488, resolutions: ['720p', '1080p', '4k'], aspectRatios: ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  // MAGI-2 (Sand AI, fal.ai/models/sand-ai/magi-2/*, 2026-12-09): always 1080p, 4–30 s, $0.10 per
+  // requested second, references not billed
+  { id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2', category: 'Sand AI', type: 'video', costPerSecond: 0.10, resolutions: ['1080p'], aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'sand-ai/magi-2/image-to-video', name: 'MAGI-2 I2V', category: 'Sand AI', type: 'video', costPerSecond: 0.10, resolutions: ['1080p'], aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
+  { id: 'sand-ai/magi-2/reference-to-video', name: 'MAGI-2 Reference', category: 'Sand AI', type: 'video', costPerSecond: 0.10, resolutions: ['1080p'], aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'] },
   { id: 'fal-ai/hunyuan-video', name: 'HunyuanVideo', category: 'Tencent', type: 'video', costPerSecond: 0.03, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1'] },
   { id: 'fal-ai/ltx-video', name: 'LTX-Video 2B', category: 'Lightricks', type: 'video', costPerSecond: 0.008, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1'] },
   { id: 'fal-ai/pixverse/v6', name: 'PixVerse V6', category: 'PixVerse', type: 'video', costPerSecond: 0.036, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1'] },
+  // PixVerse V7 (fal.ai/models/pixverse/v7/*, 2026-12): 3–60 s, 480p/720p/1080p/2k, audio included.
+  // $0.03552 / $0.07104 / $0.14208 / $0.2664 per second; reference-to-video also bills the seconds
+  // of the reference videos. 720p shown here
+  { id: 'pixverse/v7/text-to-video', name: 'PixVerse V7', category: 'PixVerse', type: 'video', costPerSecond: 0.07104, resolutions: ['480p', '720p', '1080p', '2k'], aspectRatios: ['16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3'] },
+  { id: 'pixverse/v7/image-to-video', name: 'PixVerse V7 I2V', category: 'PixVerse', type: 'video', costPerSecond: 0.07104, resolutions: ['480p', '720p', '1080p', '2k'], aspectRatios: [] },
+  { id: 'pixverse/v7/reference-to-video', name: 'PixVerse V7 Reference', category: 'PixVerse', type: 'video', costPerSecond: 0.07104, resolutions: ['480p', '720p', '1080p', '2k'], aspectRatios: ['auto', '16:9', '4:3', '3:2', '21:9', '1:1', '9:16', '3:4', '2:3'] },
+  // Muse Video 2 (Meta, fal.ai/models/meta/muse-video-2/*, 2026-12-16): 4–30 s, 720p only, audio
+  // always on, no draft mode. $0.08 per output second; video-to-video and continue-video also bill
+  // $0.08 per second of input video. fal shows "50% off until Jan 1" without saying whether the
+  // $0.08 is before or after it
+  { id: 'meta/muse-video-2/text-to-video', name: 'Muse Video 2', category: 'Meta', type: 'video', costPerSecond: 0.08, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  { id: 'meta/muse-video-2/image-to-video', name: 'Muse Video 2 I2V', category: 'Meta', type: 'video', costPerSecond: 0.08, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  { id: 'meta/muse-video-2/reference-to-video', name: 'Muse Video 2 Reference', category: 'Meta', type: 'video', costPerSecond: 0.08, resolutions: ['720p'], aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] },
+  { id: 'meta/muse-video-2/video-to-video', name: 'Muse Video 2 Edit', category: 'Meta', type: 'video', costPerSecond: 0.08, resolutions: ['720p'], aspectRatios: [] },
+  { id: 'meta/muse-video-2/continue-video', name: 'Muse Video 2 Extend', category: 'Meta', type: 'video', costPerSecond: 0.08, resolutions: ['720p'], aspectRatios: [] },
 
   // Missing Audio/TTS models
   { id: 'fal-ai/dia-tts', name: 'Dia TTS', category: 'Fal', type: 'audio', resolutions: [], aspectRatios: [] },
@@ -524,7 +595,8 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
   { id: 'fal-ai/kokoro', name: 'Kokoro TTS', category: 'Kokoro', type: 'audio', resolutions: [], aspectRatios: [] },
   // Gemini 2.5 Flash/Pro TTS (still live); Gemini 3.1 Flash TTS is its own endpoint ($0.05 per 1,000 characters)
   { id: 'fal-ai/gemini-tts', name: 'Gemini TTS', category: 'Google', type: 'audio', resolutions: [], aspectRatios: [] },
-  { id: 'fal-ai/gemini-3.1-flash-tts', name: 'Gemini 3.1 Flash TTS', category: 'Google', type: 'audio', resolutions: [], aspectRatios: [] },
+  // fal retired fal-ai/gemini-3.1-flash-tts on 2026-12-18; its replacement costs $0.045 per 1,000 characters
+  { id: 'google/gemini-3.8-flash-tts', name: 'Gemini 3.8 Flash TTS', category: 'Google', type: 'audio', resolutions: [], aspectRatios: [] },
   // Grok TTS v1, $0.015 per 1,000 characters (the old fal-ai/xai-tts id answers 404)
   { id: 'xai/tts/v1', name: 'xAI TTS', category: 'xAI', type: 'audio', resolutions: [], aspectRatios: [] },
   { id: 'fal-ai/elevenlabs/tts', name: 'ElevenLabs TTS (Fal)', category: 'ElevenLabs', type: 'audio', resolutions: [], aspectRatios: [] },
@@ -558,6 +630,7 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
  */
 export const FAL_LEGACY_IDS: Record<string, string> = {
   'fal-ai/xai-tts': 'xai/tts/v1',
+  'fal-ai/gemini-3.1-flash-tts': 'google/gemini-3.8-flash-tts',
   'fal-ai/sonilo': 'sonilo/v1.1/text-to-music',
   'fal-ai/cassette-ai': 'cassetteai/music-generator',
 }

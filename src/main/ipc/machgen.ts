@@ -96,8 +96,8 @@ export function registerMachgenHandlers({ raw, handle }: IpcContext) {
     const sourceTaskId = task.requestId || task.externalId
     let payload: any = {}
     try { payload = typeof task.payload === 'string' ? JSON.parse(task.payload) : (task.payload || {}) } catch {}
-    if (!payload.draft || !sourceTaskId || !String(payload.model || '').includes('Seedance-2.5')) {
-      throw new Error('Este asset no es un draft de Seedance 2.5.')
+    if (!payload.draft || !sourceTaskId || !/Seedance-2\.5|Kling-v4\.5-preview/.test(String(payload.model || ''))) {
+      throw new Error('Este asset no es un draft de Seedance 2.5 ni de Kling 4.5 Preview.')
     }
     const finalParams = { ...payload, draft: false, draftSourceTaskId: sourceTaskId, resolution: '1080p' }
     const finalTaskId = await enqueueGeneration(event, finalParams)

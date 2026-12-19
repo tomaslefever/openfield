@@ -8,7 +8,13 @@
  *              backgrounds. fal.ai/models/google/nano-banana-3
  *   Replicate  one model with `transparent_background`. Decomposition and extraction are built
  *              from several edit calls (one per element), so layers can drift a few pixels.
- *   KIE        generation and edit only, always opaque: usable for backgrounds and flat layers.
+ *   KIE        one task model per job (docs.kie.ai/market/google, 2026-12-14): `nano-banana-3`
+ *              (generate / edit, `background`, `mask_url`), `nano-banana-3-segment` (up to 6
+ *              cutouts, or a marked copy), `nano-banana-3-layer-decomposition` (3–6 layers) and
+ *              `nano-banana-3-upscale` (2K / 4K / 8K). No SVG and no web search.
+ *
+ * Upscaling (`upscale`) is one image in, the same picture out at 2K / 4K / 8K: fal `/upsample`
+ * and KIE `nano-banana-3-upscale`.
  *
  * Nothing here goes through the task queue: results belong to a layer document, not the library.
  */
@@ -23,7 +29,8 @@ import { uploadFile } from '../replicate/endpoints/files'
 import { extractUrls } from '../task-queue'
 
 export type LayerProvider = 'fal' | 'replicate' | 'kie'
-export type LayerOp = 'generate' | 'edit' | 'decompose' | 'extract' | 'svg'
+export type LayerOp = 'generate' | 'edit' | 'decompose' | 'extract' | 'svg' | 'upscale'
+export type UpscaleTier = '2K' | '4K' | '8K'
 
 export interface LayerImage {
   base64: string
@@ -36,7 +43,7 @@ export interface LayerRequest {
   prompt?: string
   /** Source image: the layer to edit, or the picture to decompose / extract from */
   image?: LayerImage
-  /** White = editable, black = kept. Same size as `image`. fal edit only */
+  /** White = editable, black = kept. Same size as `image`. fal and KIE edit */
   mask?: LayerImage
   /** Extra reference images for generate / edit */
   references?: LayerImage[]
@@ -45,10 +52,12 @@ export interface LayerRequest {
   /** decompose: number of layers (3–6), or one description per layer, background first */
   numLayers?: number
   layerDescriptions?: string[]
-  /** extract: what to cut out, one description per object (up to 10) */
+  /** extract: what to cut out, one description per object (fal up to 10, KIE up to 6) */
   objects?: string[]
-  /** extract (fal): a copy of `image` with bold red markup around the object to cut out */
+  /** extract (fal, KIE): a copy of `image` with bold red markup around the object to cut out */
   markedImage?: LayerImage
+  /** upscale: target tier (default 2K). The result keeps the source's composition and ratio */
+  resolution?: UpscaleTier
   /** generate / edit (fal): ground the picture on a Google search, for current facts */
   webSearch?: boolean
   /** edit: reframe to this aspect ratio instead of keeping the source's */
@@ -82,20 +91,29 @@ export interface ProviderCapabilities {
   webSearch: boolean
   /** Layered SVG output with live text */
   svg: boolean
+  /** Same picture at 2K / 4K / 8K */
+  upscale: boolean
+  /** Most objects one extraction takes */
+  maxObjects: number
 }
 
 export const LAYER_CAPABILITIES: Record<LayerProvider, ProviderCapabilities> = {
-  fal: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: true, svg: true },
-  replicate: { generate: true, edit: true, transparent: true, mask: false, decompose: 'composed', extract: 'composed', marked: false, webSearch: false, svg: false },
-  kie: { generate: true, edit: true, transparent: false, mask: false, decompose: false, extract: false, marked: false, webSearch: false, svg: false },
+  fal: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: true, svg: true, upscale: true, maxObjects: 10 },
+  replicate: { generate: true, edit: true, transparent: true, mask: false, decompose: 'composed', extract: 'composed', marked: false, webSearch: false, svg: false, upscale: false, maxObjects: 10 },
+  kie: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: false, svg: false, upscale: true, maxObjects: 6 },
 }
 
-/** $ per output image by tier (1K / 2K / 4K). fal and Replicate are estimates: see models.ts */
+/**
+ * $ per output image by tier. fal and Replicate are estimates (see models.ts); fal publishes no
+ * price for /upsample, so it is assumed to cost what a generation at that tier does. KIE's card
+ * (kie.ai/nano-banana-3: 4 / 6 / 9 / 18 credits) is applied to every endpoint, per output image.
+ */
 const PRICE: Record<LayerProvider, Record<string, number>> = {
-  fal: { '1K': 0.040, '2K': 0.059, '4K': 0.133 },
-  replicate: { '1K': 0.034, '2K': 0.050, '4K': 0.113 },
-  kie: { '1K': 0.02, '2K': 0.03, '4K': 0.045 },
+  fal: { '1K': 0.040, '2K': 0.059, '4K': 0.133, '8K': 0.40 },
+  replicate: { '1K': 0.034, '2K': 0.050, '4K': 0.113, '8K': 0.34 },
+  kie: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 },
 }
+const UPSCALE_TIERS: UpscaleTier[] = ['2K', '4K', '8K']
 
 const ASPECTS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16']
 const POLL_MS = 2500
@@ -120,13 +138,18 @@ export function nearestAspect(width: number, height: number): string {
   return best
 }
 
-export function estimateLayerCost(req: Pick<LayerRequest, 'provider' | 'op' | 'numLayers' | 'layerDescriptions' | 'objects' | 'width' | 'height'>): number {
-  const unit = PRICE[req.provider][resolutionTier(req.width, req.height)]
+/** Price tier of a request: the target for an upscale, the canvas size for everything else */
+function priceTier(req: Pick<LayerRequest, 'op' | 'resolution' | 'width' | 'height'>): string {
+  return req.op === 'upscale' ? (req.resolution || '2K') : resolutionTier(req.width, req.height)
+}
+
+export function estimateLayerCost(req: Pick<LayerRequest, 'provider' | 'op' | 'numLayers' | 'layerDescriptions' | 'objects' | 'resolution' | 'width' | 'height'>): number {
+  const unit = PRICE[req.provider][priceTier(req)]
   const caps = LAYER_CAPABILITIES[req.provider]
   let images = 1
   if (req.op === 'decompose') images = req.layerDescriptions?.length || req.numLayers || 4
   if (req.op === 'extract') {
-    const n = Math.max(1, req.objects?.length || 1)
+    const n = Math.max(1, Math.min(caps.maxObjects, req.objects?.length || 1))
     // fal returns every cutout from one call but still bills each output image
     images = caps.extract ? n : 0
   }
@@ -170,6 +193,12 @@ async function falRun(key: string, endpoint: string, input: Record<string, any>)
 async function runFal(key: string, req: LayerRequest): Promise<Omit<LayerResult, 'estimatedCost'>> {
   const base = 'google/nano-banana-3'
   const resolution = resolutionTier(req.width, req.height)
+  if (req.op === 'upscale') {
+    // fal.ai/models/google/nano-banana-3/upsample: 1–14 images in, one per input back
+    const out = await falRun(key, `${base}/upsample`, { image_urls: [dataUri(req.image!)], resolution: req.resolution || '2K', output_format: 'png' })
+    if (!out?.images?.[0]?.url) throw new Error('fal no devolvió la imagen escalada.')
+    return { images: [await download(out.images[0].url)] }
+  }
   if (req.op === 'decompose') {
     const input: Record<string, any> = { image_url: dataUri(req.image!), resolution, aspect_ratio: 'auto' }
     const descriptions = (req.layerDescriptions || []).map((d) => d.trim()).filter(Boolean)
@@ -304,30 +333,75 @@ async function runReplicate(key: string, req: LayerRequest): Promise<Omit<LayerR
 
 // ─── KIE ──────────────────────────────────────────────────────────────────────
 
-async function runKie(key: string, req: LayerRequest): Promise<Omit<LayerResult, 'estimatedCost'>> {
-  const client = new OpenfieldApiClient(key)
-  const prompt = (req.prompt || '').trim()
-  if (!prompt) throw new Error('Escribe un prompt.')
-  const input: Record<string, any> = { prompt, resolution: resolutionTier(req.width, req.height) }
-  const sources = [...(req.op === 'edit' && req.image ? [req.image] : []), ...(req.references || [])]
-  if (sources.length) {
-    const urls: string[] = []
-    for (const img of sources.slice(0, 14)) {
-      const url = await uploadFileBase64(client, img.base64, img.mime || 'image/png')
-      if (!url) throw new Error('KIE no pudo recibir la imagen de la capa.')
-      urls.push(url)
-    }
-    input.image_input = urls
-  }
-  input.aspect_ratio = req.op === 'edit' ? (req.aspectRatio || 'auto') : nearestAspect(req.width, req.height)
-  const taskId = await createTask(client, 'nano-banana-3', input)
+async function kieUpload(client: OpenfieldApiClient, img: LayerImage): Promise<string> {
+  const url = await uploadFileBase64(client, img.base64, img.mime || 'image/png')
+  if (!url) throw new Error('KIE no pudo recibir la imagen de la capa.')
+  return url
+}
+
+/** One KIE task; every Nano Banana 3 model lists its files in `resultJson.resultUrls`, in order */
+async function kieRun(client: OpenfieldApiClient, model: string, input: Record<string, any>): Promise<LayerImage[]> {
+  const taskId = await createTask(client, model, input)
   const detail: any = await Promise.race([
     waitForCompletion(client, taskId),
     new Promise((_r, reject) => setTimeout(() => reject(new Error('KIE tardó más de 10 minutos.')), TIMEOUT_MS)),
   ])
-  const url = extractUrls(detail.resultJson)[0]
-  if (!url) throw new Error('KIE no devolvió una imagen.')
-  return { images: [await download(url)] }
+  const urls = extractUrls(detail.resultJson)
+  if (!urls.length) throw new Error('KIE no devolvió una imagen.')
+  return Promise.all(urls.map(download))
+}
+
+async function runKie(key: string, req: LayerRequest): Promise<Omit<LayerResult, 'estimatedCost'>> {
+  const client = new OpenfieldApiClient(key)
+  const resolution = resolutionTier(req.width, req.height)
+  const prompt = (req.prompt || '').trim()
+
+  if (req.op === 'upscale') {
+    // No prompt: one PNG / JPEG (≤ 50 MB, ≤ 8192×8192 px in total) to 2K / 4K / 8K
+    const images = await kieRun(client, 'nano-banana-3-upscale', { image_url: await kieUpload(client, req.image!), resolution: req.resolution || '2K', output_format: 'png' })
+    return { images: images.slice(0, 1) }
+  }
+  if (req.op === 'extract') {
+    const objects = (req.objects || []).map((o) => o.trim().slice(0, 200)).filter(Boolean).slice(0, 6)
+    if (!objects.length && !req.markedImage) throw new Error('Indica qué objeto extraer.')
+    const input: Record<string, any> = { image_url: await kieUpload(client, req.image!), placement: 'original', resolution }
+    if (objects.length) input.objects = objects
+    if (req.markedImage) input.marked_image_url = await kieUpload(client, req.markedImage)
+    if (prompt) input.prompt = prompt.slice(0, 500)
+    // One transparent PNG per item of `objects`, in order; one in all with only a marked copy
+    const images = await kieRun(client, 'nano-banana-3-segment', input)
+    return { images, labels: images.map((_img, i) => objects[i] || `Recorte ${i + 1}`) }
+  }
+  if (req.op === 'decompose') {
+    const input: Record<string, any> = { image_url: await kieUpload(client, req.image!), resolution, aspect_ratio: 'auto' }
+    const descriptions = (req.layerDescriptions || []).map((d) => d.trim().slice(0, 500)).filter(Boolean)
+    // layer_prompts: background first, 3–6 items; otherwise a total count that includes the background
+    if (descriptions.length >= 3) input.layer_prompts = descriptions.slice(0, 6)
+    else input.num_layers = Math.min(6, Math.max(3, req.numLayers || 4))
+    if (prompt) input.prompt = prompt.slice(0, 2000)
+    const images = await kieRun(client, 'nano-banana-3-layer-decomposition', input)
+    return { images, labels: images.map((_img, i) => (i === 0 ? 'Fondo' : descriptions[i] || `Capa ${i}`)) }
+  }
+
+  if (!prompt) throw new Error('Escribe un prompt.')
+  const input: Record<string, any> = { prompt, resolution, output_format: 'png' }
+  const masked = req.op === 'edit' && !!req.mask
+  // With a mask the first image is the one edited, and 13 images fit instead of 14
+  const sources = [...(req.op === 'edit' && req.image ? [req.image] : []), ...(req.references || [])].slice(0, masked ? 13 : 14)
+  if (sources.length) {
+    const urls: string[] = []
+    for (const img of sources) urls.push(await kieUpload(client, img))
+    input.image_input = urls
+  }
+  if (masked) {
+    // mask_url needs aspect_ratio "auto" and cannot be combined with a forced background
+    input.mask_url = await kieUpload(client, req.mask!)
+    input.aspect_ratio = 'auto'
+  } else {
+    input.aspect_ratio = req.op === 'edit' ? (req.aspectRatio || 'auto') : nearestAspect(req.width, req.height)
+    if (req.transparent) input.background = 'transparent'
+  }
+  return { images: (await kieRun(client, 'nano-banana-3', input)).slice(0, 1) }
 }
 
 // ─── Entry point ──────────────────────────────────────────────────────────────
@@ -339,12 +413,16 @@ export function validateLayerRequest(req: LayerRequest): void {
   if (!(req.width > 0 && req.height > 0)) throw new Error('El lienzo no tiene tamaño.')
   if (req.op !== 'generate' && req.op !== 'svg' && !req.image?.base64) throw new Error('Falta la imagen de origen.')
   if (req.op === 'svg' && !caps.svg) throw new Error(`${name} no genera SVG por capas. Usa fal.`)
-  if (req.markedImage && !caps.marked) throw new Error(`${name} no extrae a partir de una marca. Usa fal.`)
+  if (req.op === 'upscale') {
+    if (!caps.upscale) throw new Error(`${name} no escala imágenes con Nano Banana 3. Usa fal o KIE.`)
+    if (req.resolution && !UPSCALE_TIERS.includes(req.resolution)) throw new Error('El escalado es a 2K, 4K u 8K.')
+  }
+  if (req.markedImage && !caps.marked) throw new Error(`${name} no extrae a partir de una marca. Usa fal o KIE.`)
   if (req.webSearch && !caps.webSearch) throw new Error(`${name} no ofrece búsqueda web para imágenes. Usa fal.`)
-  if (req.op === 'decompose' && !caps.decompose) throw new Error(`${name} no puede descomponer una imagen en capas. Usa fal o Replicate.`)
-  if (req.op === 'extract' && !caps.extract) throw new Error(`${name} no puede extraer objetos con transparencia. Usa fal o Replicate.`)
-  if (req.transparent && !caps.transparent) throw new Error(`${name} no genera fondos transparentes. Usa fal o Replicate para esta capa.`)
-  if (req.mask && !caps.mask) throw new Error(`${name} no admite edición con máscara. Usa fal.`)
+  if (req.op === 'decompose' && !caps.decompose) throw new Error(`${name} no puede descomponer una imagen en capas.`)
+  if (req.op === 'extract' && !caps.extract) throw new Error(`${name} no puede extraer objetos con transparencia.`)
+  if (req.transparent && !caps.transparent) throw new Error(`${name} no genera fondos transparentes.`)
+  if (req.mask && !caps.mask) throw new Error(`${name} no admite edición con máscara. Usa fal o KIE.`)
 }
 
 export async function runLayerOp(keys: Partial<Record<LayerProvider, string>>, req: LayerRequest): Promise<LayerResult> {
@@ -355,5 +433,5 @@ export async function runLayerOp(keys: Partial<Record<LayerProvider, string>>, r
   const result = await run(key, req)
   const images = result.images.filter((img) => img?.base64)
   if (!images.length) throw new Error('El proveedor no devolvió ninguna imagen.')
-  return { ...result, images, estimatedCost: Math.round(PRICE[req.provider][resolutionTier(req.width, req.height)] * images.length * 1000) / 1000 }
+  return { ...result, images, estimatedCost: Math.round(PRICE[req.provider][priceTier(req)] * images.length * 1000) / 1000 }
 }

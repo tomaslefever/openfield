@@ -57,7 +57,7 @@
 
 | P | Acción | Modelo | Endpoint | Precio | Detalle |
 |---|---|---|---|---|---|
-| P0 | CORREGIR precio | FLUX 3 Max | `blackforestlabs/flux-3-max/*` | **desde el 8-nov: 720p $0.17/s, 1080p $0.29/s** | La promo ($0.0425 / $0.0725) termina el 7-nov. Sigue sin probar en vivo |
+| P0 | CORREGIR precio | FLUX 3 Max | `blackforestlabs/flux-3-max/*` | **desde el 8-nov: 720p $0.17/s, 1080p $0.29/s** | La promo ($0.0425 / $0.0725) termina el 7-nov. Sigue sin probar en vivo. Esquema releído el 16-dic: suma `resolution` 2K ($0.40/s) y 4K ($0.80/s), escaladas desde 720p, y `reasoning_level` (low / high) |
 | P0 | CORREGIR id | Seedance 2.5 (Fal) | hoy `fal-ai/bytedance/seedance-2-5` (404) → `bytedance/seedance-2.5/us/{text-to-video,image-to-video,reference-to-video}` | 480p $0.2205/s · 720p $0.473 · 1080p $1.164 | Los precios coinciden; el ID no. Hasta 30 s |
 | P0 | CORREGIR id y precio | Wan 3.0 Video (Fal) | hoy `fal-ai/wan/v3/*` (404) → `alibaba/wan-3.0/{text,image}-to-video` | 480p $0.05/s · 720p $0.10 · 1080p $0.20 | El catálogo cobra $0.05/s a 720p; el precio real es el doble |
 | P1 | VERIFICAR id | Gemini TTS, xAI TTS, Sonilo, CassetteAI | `fal-ai/gemini-tts` → `fal-ai/gemini-3.1-flash-tts`; `fal-ai/xai-tts` → `xai/tts/v1`; `fal-ai/sonilo` → `sonilo/v1.1/text-to-music`; `fal-ai/cassette-ai` → `cassetteai/music-generator` | — | fal muestra otros IDs (sv) |
@@ -761,3 +761,361 @@ convierten a `es-ES` y `pt-BR`.
   efectos o ambiente); hay que marcar el clip como voz a mano.
 - La tabla P3 de fal de más arriba menciona «Seed Audio 1.0» (`bytedance/seed-audio-1.0`): es el
   modelo anterior y sigue sin integrar.
+
+## Kling 4.5 Preview (Kuaishou, 2026-12-14)
+
+Modelo de video nuevo de Kling: clips de 3 a 45 s y un «Draft Mode» a 480p que luego se convierte a
+1080p. Revisado el 14-dic-2026 en la documentación de cada proveedor.
+
+| Proveedor | Estado | Detalle |
+|---|---|---|
+| fal | **Integrado** | `kling/v4.5-preview/text-to-video`, `kling/v4.5-preview/image-to-video` |
+| APIMart | No integrado | `apimart.ai/model/kling-4-5` sigue en «Coming soon»: id `kling-4-5`, sin precio ni página de documentación |
+| Kling AI (API oficial) | No está | La documentación solo lista Kling 4.0, 4.0 Flash, 3.0 / 3.0 Omni e Image 4.0 |
+| KIE, Replicate, MachGen | No está | Las URL candidatas dan 404 y no aparece en sus catálogos |
+| BytePlus | No encontrado | No aloja modelos Kling (la tabla del catálogo no se leyó completa) |
+
+### fal (de `llms.txt` de cada endpoint)
+
+- **Precio de lista**: $0,197/s a 1080p y $0,049/s a 480p (Draft Mode), igual en texto e imagen a
+  video. Ejemplo de fal: 5 s a 1080p = $0,985.
+- **Texto a video** (`kling/v4.5-preview/text-to-video`): `prompt` (obligatorio), `duration` 3–45
+  (por defecto 10), `resolution` `480p` / `1080p` (por defecto 1080p), `aspect_ratio` `auto`, `16:9`,
+  `9:16`, `1:1`, `4:3`, `3:4`, `21:9` (por defecto 16:9), `enable_safety_checker`.
+- **Imagen a video** (`kling/v4.5-preview/image-to-video`): `start_image_url`, `end_image_url` (uno,
+  otro o ambos), `prompt` opcional (cita los frames como `@image_1` y `@image_2`), `duration`,
+  `resolution`. No tiene `aspect_ratio`. Imágenes de al menos 300 px por lado, hasta 30 MB, proporción
+  entre 2:5 y 5:2.
+- **Respuesta**: `video.url`; en borradores a 480p también `draft_id` y `draft_expires_at`.
+- El esquema no tiene parámetro de audio ni de referencias.
+
+### Dónde aparece en la app
+
+- **Video**: «Kling 4.5 Preview (Fal)», 1080p o 480p, 3–45 s. Con primer o último fotograma, o con
+  una imagen, va a imagen a video; sin imágenes, a texto a video.
+- **Comparador de precios**: familia «Kling 4.5 Preview» (por ahora solo fal).
+- **MCP**: los dos ids quedan disponibles por el catálogo de fal.
+
+### Supuestos y límites
+
+- **Sin probar en vivo**: no se hizo ninguna llamada a fal.
+- **No integrado**: `kling/v4.5-preview/draft-to-video` (convierte un borrador de 480p a 1080p por
+  $0,197/s, hasta 14 días después, a partir del `draft_id`). La app no guarda el `draft_id`, así que
+  un borrador a 480p sirve de prueba barata pero hay que volver a generar a 1080p.
+- El interruptor de sonido del compositor no cambia nada en este modelo: fal no expone el parámetro y
+  el precio es el mismo. Que el video traiga audio nativo es un **supuesto** (lo dicen páginas de
+  terceros, no el esquema de fal).
+- `duration: null` (duración deducida del prompt) no se usa: siempre se envía un número.
+- Con dos o más imágenes sueltas solo se usa la primera como fotograma inicial.
+- APIMart: cuando publique precio y documentación, la ficha previa apunta a los mismos parámetros
+  que `kling-v4`.
+
+## Nano Banana 3 en KIE: escalado, segmentación, capas, máscara y video (2026-12-14)
+
+KIE sumó tres modelos nuevos de Nano Banana 3 y campos nuevos en `nano-banana-3`. Datos leídos el
+14-dic-2026 en `docs.kie.ai/market/google/*` y `kie.ai/nano-banana-3`. Las páginas en inglés de
+upscale y segment estaban vacías: sus parámetros salen de la versión en chino de la documentación
+(`docs.kie.ai/cn/...`, los nombres de campo están en inglés).
+
+| Modelo (`model` en `createTask`) | Entrada | Salida |
+|---|---|---|
+| `nano-banana-3` | `prompt`, `image_input` (≤ 14), `aspect_ratio`, `resolution` 1K–8K, **nuevos:** `background` auto/transparent/opaque, `mask_url`, `video_url`, `output_format` auto/png/jpeg/jpg/webp | 1 imagen |
+| `nano-banana-3-upscale` | `image_url` (PNG/JPEG ≤ 50 MB, ≤ 8192×8192 px en total, proporción 1:8–8:1), `resolution` 2K/4K/8K, `output_format` auto/jpeg/png/webp. Sin prompt | 1 imagen, misma composición y proporción |
+| `nano-banana-3-segment` | `image_url`, `objects` (1–6, ≤ 200 caracteres c/u) y/o `marked_image_url` (copia con el objeto marcado en rojo), `placement` original/centered, `resolution` 1K–8K, `prompt` ≤ 500 | un PNG transparente por objeto, en orden |
+| `nano-banana-3-layer-decomposition` | `image_url`, `num_layers` 3–6 (incluye el fondo) o `layer_prompts` (3–6, fondo primero), `aspect_ratio`, `resolution`, `prompt` ≤ 2000 | fondo + una capa transparente por elemento, en su posición |
+
+Todos devuelven las URL en `resultJson.resultUrls`.
+
+- **Máscara**: PNG del tamaño de la primera imagen; lo blanco se edita. Exige `aspect_ratio: auto`,
+  deja 13 imágenes de referencia y no se combina con `background` ni con `video_url`.
+- **Video de referencia**: enlace público de YouTube o URL de MP4/MOV/WebM (≤ 100 MB, ≤ 10 min).
+  No se combina con la máscara.
+- **No existe** en KIE: SVG por capas ni búsqueda web.
+
+### Precios
+
+La tarjeta de `kie.ai/nano-banana-3` da 4 / 6 / 9 / 18 créditos ($0,02 / $0,03 / $0,045 / $0,09) por
+imagen a 1K / 2K / 4K / 8K. La documentación de upscale, segment y layer-decomposition solo dice que se
+cobra «por resolución», «por imagen de salida» y «por capa» y remite a `kie.ai/pricing`.
+
+| Operación | 1K | 2K | 4K | 8K |
+|---|---|---|---|---|
+| Generar / editar (incluye máscara, video y formato, sin recargo) | $0,02 | $0,03 | $0,045 | $0,09 |
+| Escalar (por imagen) | — | $0,03 | $0,045 | $0,09 |
+| Segmentar (por recorte devuelto) | $0,02 | $0,03 | $0,045 | $0,09 |
+| Descomponer (por capa devuelta, fondo incluido) | $0,02 | $0,03 | $0,045 | $0,09 |
+
+**Supuesto**: que la tarjeta general valga para escalar, segmentar y descomponer (coincide con el
+anuncio de KIE, pero no está en la documentación).
+
+### Dónde aparece en la app
+
+- **Canvas** (motor `src/main/services/layers/engine.ts`, sección vigente; `LayersPage` ya no existe):
+  KIE pasa a tener transparencia (`background: transparent`), edición con máscara (Pintar zona),
+  extracción nativa (hasta 6 objetos, o marcando en el lienzo; `placement: original`) y descomposición
+  nativa en 3–6 capas. Sigue sin SVG ni búsqueda web.
+- **Escalar** (operación nueva `upscale` del motor), en el menú contextual de una capa: 2K / 4K / 8K con
+  su costo. Proveedores: KIE (`nano-banana-3-upscale`) y fal (`google/nano-banana-3/upsample`,
+  `image_urls`, `resolution`, `output_format`). Replicate no la tiene. A 2K y 4K el resultado reemplaza
+  la capa y el viewport crece a ese tamaño (las demás capas se reescalan; el texto se redibuja). A 8K
+  la imagen supera el máximo de un viewport (4096 px) y se guarda en la biblioteca a tamaño completo.
+- **Playground de imagen**: modelo nuevo «Nano Banana 3 Upscale» (KIE): se adjunta una imagen, se elige
+  2K / 4K / 8K y no hace falta prompt.
+- **MCP**: `mask_asset_id` funciona también con `nano-banana-3`; `extra_params` acepta `outputFormat`,
+  `background` y `videoUrl` para `nano-banana-3`, y `outputFormat` para el escalado.
+- Catálogo de costos (`kie/models.ts`): entradas para upscale, segment y layer-decomposition.
+
+### Supuestos, pendientes y sin probar
+
+- **Sin probar en vivo**: no se hizo ninguna llamada a KIE ni a fal.
+- fal no publica precio para `/upsample` (cobra por tokens; el único dato es un `cost` de ejemplo sin
+  resolución): se estima igual que generar a ese tramo ($0,059 / $0,133 / $0,40).
+- Formato del fondo en la descomposición: la documentación dice PNG, la página de marketing «normalmente
+  JPEG». La app lee el tipo de la respuesta.
+- **Pendiente**: referencia de video y formato de salida en la interfaz del Playground. El compositor
+  solo acepta video en modelos de video (`supportsVideoRef`) y `video_url` necesita una URL pública
+  (no un archivo local); por ahora solo por MCP. La máscara tampoco tiene control en el Playground
+  para Nano Banana 3 (sí en Canvas y por MCP).
+- No se añadió fila al comparador de precios: el escalado de Nano Banana 3 solo está en el catálogo
+  general de KIE.
+
+## PixVerse V7 (AIsphere, 2026-12-15)
+
+Video continuo de 3 a 60 s desde texto, una imagen o referencias mixtas (hasta 30 imágenes, 5 videos y
+5 audios), con audio nativo opcional, de 480p a 2K y 8 relaciones de aspecto. Revisado el 15-dic-2026
+en la documentación y la página de precios de cada proveedor.
+
+| Proveedor | Estado | Ids | $/s 480p / 720p / 1080p / 2K |
+|---|---|---|---|
+| fal | **Integrado** | `pixverse/v7/text-to-video`, `pixverse/v7/image-to-video`, `pixverse/v7/reference-to-video` | 0,03552 / 0,07104 / 0,14208 / 0,2664 |
+| KIE | **Integrado** | `pixverse-v7/text-to-video`, `pixverse-v7/image-to-video`, `pixverse-v7/reference-to-video` | 0,036 / 0,071 / 0,142 / 0,267 (7,2 / 14,2 / 28,4 / 53,4 créditos) |
+| APIMart | **Integrado** | `pixverse-v7` (un solo modelo; el modo sale de los medios enviados) | 0,0288 / 0,0568 / 0,1136 / 0,2136 (precio «Oro» actual; lista 0,036 / 0,071 / 0,142 / 0,267) |
+| Replicate | **Integrado** | `pixverse/pixverse-v7` | 0,03556 / 0,07112 / 0,14223 / 0,26667 |
+| MachGen | No está | Su catálogo solo tiene `Pixverse-V6` y `Pixverse-C1` | |
+| BytePlus | No está | ModelArk no lista PixVerse (la tabla del catálogo no se leyó completa) | |
+
+En los cuatro proveedores el audio generado no cuesta más. A 1080p, 30 s salen a $4,26 en fal, KIE y
+Replicate, y a $3,41 en APIMart. La nota del anuncio daba $1,54, pero ningún proveedor publica ese
+precio.
+
+### Parámetros (de los esquemas oficiales)
+
+- **Comunes**: `prompt`; duración 3–60 s (Replicate acepta 1–60); resolución `480p`, `720p`, `1080p`,
+  `2k` (KIE y Replicate la llaman `quality`); relación `16:9`, `4:3`, `3:2`, `21:9`, `1:1`, `9:16`,
+  `3:4`, `2:3`, más `auto` solo con referencias (fal, APIMart, Replicate); audio con
+  `generate_audio_switch` (fal, KIE, Replicate) o `audio` (APIMart), apagado por defecto salvo en KIE.
+- **Imagen a video**: una sola imagen (fal `image_url`, KIE y APIMart `image_urls: [url]`,
+  Replicate `image`). El video sigue la proporción de la imagen. No hay último fotograma.
+- **Referencias (Fusion)**: fal y KIE `image_references[{image_url, ref_name}]`,
+  `video_references[{video_url, ref_name}]` y `audio_references[{audio_url, ref_name}]`. APIMart usa
+  los mismos arreglos con `{url, ref_name}`. Replicate usa `reference_images`, `reference_videos` y
+  `reference_audios` (listas de URL citadas como `@image1`, `@video1`, `@audio1` por orden). Se
+  necesita al menos una imagen o un video. Cada video o audio dura de 3 a 30 s, con 30 s en total por
+  tipo. El prompt cita cada referencia como `@nombre` seguido de un espacio.
+- **Respuesta**: fal `video.url`; KIE `resultJson.resultUrls` por la consulta unificada (enlaces
+  válidos 14 días); APIMart `data.result.videos[0].url[0]` (72 h); Replicate una URL.
+- **Cobro con videos de referencia**: fal y KIE suman los segundos de los videos de referencia a la
+  salida y redondean al segundo; KIE cobra como máximo 90 s. Replicate cobra solo los segundos de
+  salida. APIMart no lo aclara.
+
+### Dónde aparece en la app
+
+- **Video**: «PixVerse V7» (KIE), «PixVerse V7 (Fal)», «PixVerse V7 (APIMart)» y «PixVerse V7
+  (Replicate)». Duración de 3 a 60 s y resoluciones de 480p a 2K, con el interruptor de sonido
+  encendido por defecto (el audio es gratis).
+- **Ruteo por entrada (igual en los cuatro)**: cualquier imagen, video o audio adjunto va a
+  referencias. Si además hay primer fotograma, entra como `image1`. Solo con primer fotograma se usa
+  imagen a video; sin medios, texto a video. Las referencias se nombran `image1…`, `video1…` y
+  `audio1…` en el orden en que se adjuntan, así que los chips `@image1` del compositor coinciden
+  con ellas. `src/main/services/pixverse-v7.ts` normaliza `@image_1` → `@image1 `.
+- **Costo**: tabla por resolución. En fal y KIE, los segundos de los videos de referencia se suman
+  a los de salida.
+- **Comparador de precios**: familia «PixVerse V7» con los cuatro proveedores.
+- **MCP**: los ids quedan disponibles por los catálogos de cada proveedor.
+
+### Supuestos y límites
+
+- **Sin probar en vivo**: no se hizo ninguna llamada a ningún proveedor.
+- **Último fotograma**: ningún proveedor lo admite. Si se pone uno, la cola lo rechaza con un
+  mensaje en vez de ignorarlo.
+- **KIE con referencias**: `auto` no figura entre sus relaciones de aspecto, así que se envía la
+  elegida y, si es `auto`, 16:9 (**supuesto**).
+- **APIMart**: se usa el precio «Oro» que muestra la página (−20 % sobre la lista). Que no cobre los
+  videos de referencia es un **supuesto**. Los videos y audios de referencia deben ser URL públicas
+  o subirse con su API, como en los demás modelos de APIMart.
+- **Replicate**: su README menciona aún 360p–1080p y 5–15 s, pero su esquema de API (que es lo que
+  se usa) ya trae 480p–2K y 1–60 s. `generate_multi_clip_switch` y `last_frame_image` del README no
+  están en el esquema y no se envían.
+- **No integrado**: semilla (APIMart no la acepta), `enable_safety_checker` / `nsfw_check` (se usan
+  los valores por defecto).
+- Los cambios tocan el proceso principal: hay que relanzar la app para verlos.
+
+## Muse Video 2 (Meta, 2026-12-16)
+
+Video de 4 a 30 s con audio nativo (diálogo, efectos y música), siempre a 720p, en 6 relaciones de
+aspecto. Además de texto, imagen y referencias, edita videos por instrucción y los continúa.
+Revisado el 19-dic-2026 en los esquemas OpenAPI y las páginas de precio de fal.
+
+| Proveedor | Estado | Ids | $/s 720p |
+|---|---|---|---|
+| fal | **Integrado** | `meta/muse-video-2/text-to-video`, `…/image-to-video`, `…/reference-to-video`, `…/video-to-video`, `…/continue-video` | 0,08 (editar y continuar suman 0,08 por segundo de video de entrada) |
+| KIE | **Integrado** (19-dic) | `muse/video-2-0`, `muse/video-2-0/extend` | 0,03 (6 créditos) |
+| MachGen | **Integrado** (19-dic) | `Muse-Video-2.0` (texto y referencias) | 0,04 de lanzamiento; 0,08 de lista, sin fecha de término publicada |
+| APIMart | **Integrado** (19-dic) | `muse-video-2-ext`, con `/edit` y `/extend` | 0,012 (nivel Oro). Es un canal «Ext», no el oficial de Meta: conviene comparar calidad antes de usarlo en una entrega |
+| Replicate | No está | Sin resultados al 19-dic-2026 | |
+| Fuera de Openfield | | API de Meta (`muse-video-2.0`), Runway, OpenRouter, Vercel AI Gateway | 0,08 |
+
+Un clip de 30 s sale a $2,40 en fal, $1,20 en MachGen y $0,90 en KIE. Los $0,04/s del anuncio
+que circuló en redes coinciden con la promoción de MachGen. fal muestra un cartel «50% off Until
+Jan 1» sin aclarar si los $0,08 ya lo incluyen.
+
+### Parámetros (del esquema OpenAPI de fal)
+
+- **Comunes**: `prompt` (obligatorio, hasta 32 000 caracteres); `duration` entero de 4 a 30 (5 por
+  defecto); `resolution` solo `720p`; `aspect_ratio` `16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `21:9`.
+  No hay semilla, prompt negativo ni interruptor de audio: el audio sale siempre.
+- **Imagen a video**: `image_url` como primer fotograma. No hay último fotograma. Sin
+  `aspect_ratio` se usa la relación más cercana a la imagen.
+- **Referencias**: `reference_image_urls` (hasta 20) y `reference_audio_urls` (hasta 5; se usan los
+  primeros 30 s de cada uno). No acepta videos, aunque la descripción del prompt los mencione.
+- **Editar (`video-to-video`)**: `video_urls` (1 a 5, mínimo 4 s cada uno, 30 s en total), más las
+  mismas referencias de imagen y audio.
+- **Continuar (`continue-video`)**: `video_url` (uno, mínimo 4 s; se envían sus últimos 30 s). La
+  salida trae solo el clip nuevo.
+- **Citas en el prompt**: `@Image1`, `@Video1`, `@Audio1`, en el orden en que se envían.
+- **Respuesta**: `video.url`.
+
+### Dónde aparece en la app
+
+- **Video**: «Muse Video 2 (Fal)», «Muse Video 2 Edit (Fal)» y «Muse Video 2 Extend (Fal)», de 4 a
+  30 s, solo 720p.
+- **Ruteo por entrada**: cualquier imagen o audio adjunto va a referencias, y un primer fotograma
+  se suma como última imagen para no correr la numeración de los chips `@Image1`. Solo con primer
+  fotograma se usa imagen a video; sin medios, texto a video.
+- **Costo**: $0,08 por segundo; en Edit y Extend se suman los segundos del video de entrada.
+- **Otros proveedores**: «Muse Video 2» y «Muse Video 2 Extend» (KIE), «Muse Video 2 (MachGen)» y
+  «Muse Video 2 Ext (APIMart)» con su variante Edit. En KIE y MachGen todo adjunto es referencia y
+  el primer fotograma se suma como última imagen; no hay último fotograma. KIE y MachGen aceptan
+  además hasta 5 videos de referencia (30 s en total). En APIMart el interruptor FF/LF sí envía
+  primer y último fotograma, con 10 adjuntos como máximo.
+- **Comparador de precios**: familia «Muse Video 2», con fal, KIE, MachGen y APIMart.
+- **MCP**: los ids quedan disponibles por el catálogo de fal.
+
+### Supuestos y límites
+
+- **Sin probar en vivo**: no se hizo ninguna llamada a ningún proveedor.
+- **KIE**: no está documentado si cobra los segundos de los videos de referencia; la app no los suma.
+- **Modo borrador**: no existe en ningún proveedor (ni draft, preview, fast o lite). Para probar barato solo queda
+  acortar la duración.
+- **Solo 720p**: para entregar a 1080p o 4K hay que escalar después (Topaz).
+- **Precio**: se cargó $0,08/s. Si el 50 % de descuento hasta el 1 de enero se aplica sobre eso,
+  el costo mostrado queda al doble del real hasta esa fecha.
+- **Último fotograma**: la cola lo rechaza con un mensaje en vez de ignorarlo.
+- **Sonido**: no hay interruptor en la app porque la API no lo tiene.
+- **Restricción de Meta**: su API directa no atiende a Illinois ni Texas; no se verificó si fal
+  aplica algún límite regional.
+- Los cambios tocan el proceso principal: hay que relanzar la app para verlos.
+
+## Seedance 2.6 (ByteDance, 2026-12-16)
+
+Sucesor de Seedance 2.5, anunciado el 16-dic-2026 en la conferencia FORCE de Volcano Engine junto a
+una versión Flash. Según APIMart mejora la estabilidad del movimiento, la consistencia de
+personajes entre estilos, el seguimiento de indicaciones de cámara, la lectura de referencias
+mixtas y la edición y extensión de video. Revisado el 19-dic-2026 en
+docs.apimart.ai/en/api-reference/videos/seedance-2-6/generation y apimart.ai/model/doubao-seedance-2-6.
+
+| Proveedor | Estado | Ids | $/s 720p / 1080p / 4K |
+|---|---|---|---|
+| APIMart | **Integrado** | `seedance-2-6` (el id con punto, `seedance-2.6`, responde «Model not found») | 0,2527 / 0,6221 / 1,0109; con video de referencia 0,1512 / 0,3742 / 0,6221 sobre (referencia + salida) |
+| fal | **Integrado** (19-dic) | `bytedance/seedance-2.6/text-to-video`, `…/image-to-video`, `…/reference-to-video` | ≈ 0,488 / 1,205 / 1,944 a 16:9 (se cobra por tokens); con video de referencia ≈ 0,294 / 0,719 / 1,205 sobre (referencia + salida) |
+| Replicate | **Integrado** (19-dic) | `bytedance/seedance-2.6` (720p y 4K, sin 1080p) y `bytedance/seedance-2.6-flash` (720p y 1080p) | 2.6: 0,2527 / — / 1,22. Flash: 0,1015 / 0,2041. Con video de referencia la salida completa pasa a 1,0584 / 5,08 (2.6) y 0,4234 / 0,8506 (Flash); los segundos de entrada no se cobran |
+| APIMart Flash | Pendiente | `seedance-2-6-flash` aparece en la web, pero sin precio ni documentación al 19-dic-2026 | |
+| KIE, MachGen | No está | Sin resultados al 19-dic-2026 | |
+
+Es un 17 % más caro que Seedance 2.5 en APIMart (0,216 / 0,5346 / 0,8609). Un clip de 10 s sin
+referencias sale a unos $2,53 a 720p, $6,22 a 1080p y $10,11 a 4K.
+
+### Diferencias con Seedance 2.5 en APIMart
+
+- **Sin modo borrador**: `draft` y `draft_task_id` responden 400 («draft mode is not supported for
+  seedance-2-6 yet»). Para trabajar borrador → final hay que seguir en Seedance 2.5.
+- **Sin 480p**: solo `720p`, `1080p` y `4k`.
+- **Lo demás es igual**: mismo endpoint y clave, 4–30 s, mismas relaciones de aspecto, hasta 30
+  imágenes, 10 videos y 10 audios (30 s en total por tipo), `image_with_roles` para primer y último
+  fotograma, `omni_reference_task_type` para editar y extender, y citas `@图片1` / `@视频1` / `@音频1`.
+
+### Dónde aparece en la app
+
+- **Video**: «Seedance 2.6 (APIMart)», con las resoluciones 720p, 1080p y 4K y sin la opción
+  «Draft 480p». Usa el mismo constructor que Seedance 2.5 (`builder: 'seedance-2.5'`), que corta el
+  borrador con un mensaje y nunca envía 480p cuando el modelo es `seedance-2-6`.
+- **Ruteo**: igual que 2.5. Las imágenes adjuntas son referencias, el interruptor FF/LF envía
+  primer y último fotograma (fuerza `adaptive`), y «Extender» usa `apimart/seedance-2-6/extend`.
+- **fal**: «Seedance 2.6 (Fal)», con el mismo ruteo que Seedance 2.5 (Fal): FF/LF a imagen a
+  video, cualquier referencia a `reference-to-video`, y si no, texto.
+- **Replicate**: «Seedance 2.6 (Replicate)» y «Seedance 2.6 Flash (Replicate)». En la app los ids
+  llevan el prefijo `replicate/` para que no los capture otra regla de `bytedance/`.
+- **Comparador de precios**: familia «Seedance 2.6», con APIMart, fal y Replicate. APIMart es el
+  más barato a 1080p y 4K; en Replicate un video de referencia cuadruplica la tarifa.
+- **Modo borrador**: no existe en ningún proveedor. Flash es solo la variante barata, sin paso de
+  borrador a final.
+
+### Supuestos y límites
+
+- **Sin probar en vivo**: no se hizo ninguna llamada.
+- **Precios**: son los de la página comercial (nivel «Oro», igual a la lista), que APIMart
+  describe como precarga estimada; el cobro final se liquida por tokens de salida.
+- **No integrado**: `web_search`, `return_last_frame`, `watermark`, `nsfw_check` y `output_format`
+  fuera de edición (se usan los valores por defecto), igual que en 2.5.
+- **Rostros reales**: APIMart pide subirlos antes a su biblioteca de assets (`asset://`), que
+  comparte con Seedance 2.5.
+- Los cambios tocan el proceso principal: hay que relanzar la app para verlos.
+
+## Lote del 19-dic-2026: lanzamientos de la semana
+
+Revisión de los catálogos de fal, KIE, APIMart, Replicate y MachGen al 19-dic-2026. Además de
+sumar proveedores a Muse Video 2 y Seedance 2.6 (ver sus secciones), entraron estos modelos.
+Ninguno se probó en vivo.
+
+| Modelo | Proveedor | Ids | Precio | Modo borrador |
+|---|---|---|---|---|
+| Kling 4.5 Preview | KIE | `kling-4.5-preview/text-to-video`, `…/image-to-video` | $0,044/s 480p, $0,177/s 1080p | No: 480p es solo la resolución barata |
+| Kling 4.5 Preview | APIMart | `kling-v4.5-preview` | $0,0529 / $0,1985 (Oro) | No |
+| Kling 4.5 Preview | Replicate | `kwaivgi/kling-v4.5-preview` | $0,049 / $0,197 | No |
+| Kling 4.5 Preview | MachGen | `Kling-v4.5-preview` | $0,049 / $0,197 | **Sí**: «Draft 480p» y luego el final 1080p desde el asset |
+| FLUX 3.1 Video Fast | fal | `blackforestlabs/flux-3.1/fast/text-to-video`, `…/image-to-video`, `…/reference-to-video` | $0,10 / 0,20 / 0,26 / 0,39 por s (720p a 4K); referencias $0,11 / 0,21 / 0,28 / 0,42 | Es el nivel rápido de FLUX 3.1 Video; no hay paso borrador → final |
+| MAGI-2 | fal | `sand-ai/magi-2/text-to-video`, `…/image-to-video`, `…/reference-to-video` | $0,10/s, siempre 1080p | No |
+| Muse Image 2 | fal | `meta/muse-image-2`, `meta/muse-image-2/edit` | $0,01 por imagen | No aplica |
+| Muse Image 2 | MachGen | `Muse-Image-2.0` | $0,005 por imagen | No aplica |
+| Gemini 3.8 Flash TTS | fal | `google/gemini-3.8-flash-tts` | $0,045 por 1 000 caracteres | No aplica |
+
+### Notas por modelo
+
+- **Kling 4.5 Preview**: 3 a 45 s, audio siempre activo, primer fotograma con último opcional o
+  texto; sin referencias. En MachGen el borrador se cobra a la tarifa de 480p y MachGen lo guarda
+  14 días; el botón «Generar final 1080p» del asset reutiliza el borrador (`draft_source_task_id`).
+  fal también tiene borrador → final (`kling/v4.5-preview/draft-to-video`), todavía sin integrar.
+- **FLUX 3.1 Video Fast**: 5 a 20 s, mismas entradas y ruteo que FLUX 3.1 Video. La app aplica el
+  descuento de lanzamiento de fal: 50 % hasta el 23-dic-2026 08:00 UTC y 25 % hasta el 6-ene-2027
+  08:00 UTC. El precio de imagen a video no está publicado; se asumió igual al de texto.
+- **MAGI-2 (fal)**: 4 a 30 s, primer y último fotograma, hasta 10 imágenes, 5 videos y 5 audios de
+  referencia, que no se cobran. Ya estaba en APIMart a $0,08/s.
+- **Muse Image 2**: en fal, unos 2,4 MP y edición con 1 a 10 imágenes. En MachGen pide acceso
+  anticipado en la cuenta; si no lo tiene, la cola responde con un mensaje. Los tamaños fuera de
+  1024×1024 se leen de la lista de modelos de la cuenta, porque la documentación no los publica.
+- **Gemini 3.8 Flash TTS**: reemplaza a Gemini 3.1 Flash TTS, que fal retiró el 18-dic-2026. El id
+  antiguo queda como alias, así que las generaciones guardadas se pueden repetir.
+- **Seedance 2.6 (Replicate)**: el esquema no fija la duración mínima (se ofrece 4 a 30 s) y dice
+  que el modo edición necesita `duration: -1`, que la app no envía.
+
+### Pendientes detectados en la revisión
+
+- **Sin integrar**: Kling 4.5 `draft-to-video` en fal, HappyWan Prime 4K/HDR en fal, Ideogram 4.6
+  (fal, Replicate, KIE), Lyria 4 (Replicate), HeyGen Avatar 6, Luma Ray 3.2 Reframe, P-Image-2,
+  Gemini Omni 1.2 Flash (APIMart, MachGen), LTX 2.5 y ElevenLabs v4 en KIE, y Seedance 2.6 Flash en
+  APIMart cuando publique precio.
+- **Retiros programados en fal**: los ids `fal-ai/wan*` salen el 4-ene-2027.
+- **Proveedores nuevos**: Runware es el mejor candidato (único con Topaz Starlight 2.7). La API de
+  Runway solo sirve para sus propios modelos; la API de Meta, OpenRouter y Vercel AI Gateway no
+  mejoran el precio de lo que ya hay.
+- Los cambios tocan el proceso principal: hay que relanzar la app para verlos.

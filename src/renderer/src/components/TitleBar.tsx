@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, Minus, Square, X } from 'lucide-react'
+import { Copy, Minus, PictureInPicture2, Square, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { RestartToUpdateButton } from './RestartToUpdateButton'
 
@@ -45,7 +45,8 @@ export function TitleBarSlot({ side = 'start', children }: { side?: SlotSide; ch
 
 const api = () => (window as any).electronAPI?.window
 
-export function TitleBar() {
+/** `compact`: the mini window's bar, without the maximize and open-mini buttons. */
+export function TitleBar({ compact = false }: { compact?: boolean } = {}) {
   const platform: string = api()?.platform ?? 'win32'
   const isMac = platform === 'darwin'
   const [maximized, setMaximized] = useState(false)
@@ -68,15 +69,26 @@ export function TitleBar() {
       {!isMac && (
         <span className="mr-3 flex items-center gap-2 text-[12px] font-medium text-ink">
           <img src="./favicon.png" alt="" className="size-4" draggable={false} />
-          Openfield
+          {compact ? 'Openfield Mini' : 'Openfield'}
         </span>
       )}
 
       <div ref={slotRefs.start} className="flex min-w-0 items-center gap-1" />
       <div ref={slotRefs.center} className="flex min-w-0 flex-1 items-center justify-center gap-1" />
       <div ref={slotRefs.end} className="flex min-w-0 items-center gap-1" />
-      <div className="flex items-center pl-1 pr-2">
-        <RestartToUpdateButton />
+      <div className="app-no-drag flex items-center gap-1 pl-1 pr-2">
+        {!compact && (
+          <button
+            type="button"
+            title="Open mini window (stays on top; drag assets into your editor)"
+            aria-label="Open mini window"
+            onClick={() => api()?.openMini?.()}
+            className="flex size-6 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-800 hover:text-ink"
+          >
+            <PictureInPicture2 size={14} strokeWidth={1.5} />
+          </button>
+        )}
+        {!compact && <RestartToUpdateButton />}
       </div>
 
       {!isMac && (
@@ -84,11 +96,13 @@ export function TitleBar() {
           <WindowButton label="Minimize" onClick={() => api()?.minimize?.()}>
             <Minus size={15} strokeWidth={1.25} />
           </WindowButton>
-          <WindowButton label={maximized ? 'Restore' : 'Maximize'} onClick={() => api()?.maximize?.()}>
-            {maximized
-              ? <Copy size={12} strokeWidth={1.25} className="-scale-x-100" />
-              : <Square size={11} strokeWidth={1.25} />}
-          </WindowButton>
+          {!compact && (
+            <WindowButton label={maximized ? 'Restore' : 'Maximize'} onClick={() => api()?.maximize?.()}>
+              {maximized
+                ? <Copy size={12} strokeWidth={1.25} className="-scale-x-100" />
+                : <Square size={11} strokeWidth={1.25} />}
+            </WindowButton>
+          )}
           <WindowButton label="Close" onClick={() => api()?.close?.()} danger>
             <X size={16} strokeWidth={1.25} />
           </WindowButton>
