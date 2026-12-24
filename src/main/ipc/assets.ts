@@ -83,6 +83,8 @@ async function dragIcon(filePath: string) {
 export function registerAssetsHandlers({ handle }: IpcContext) {
   handle('assets:list', (_e, query?: any) => getAssetManager().queryAssets(query || {}))
 
+  handle('assets:generationCosts', (_e, query?: any) => getAssetManager().queryGenerationCosts(query || {}))
+
   handle('assets:get', (_e, id: string) => getAssetManager().getAsset(id))
 
   handle('assets:delete', (_e, id: string) => {

@@ -101,9 +101,37 @@ export interface MontageRenderOptions {
   signal?: AbortSignal
 }
 
-const FPS = 30
+/** Frame rate of a montage without video clips, or whose clips have an unusual rate */
+const DEFAULT_RATE: FrameRate = { fps: 30, expr: '30' }
 const SHORT_SIDE = 1080
 const SAMPLE_RATE = 48000
+/** Extra seconds read from each source, so a clip never runs a frame short and repeats its last one */
+const READ_MARGIN = 0.25
+
+/** An exact rate: the number for the maths, the fraction ffmpeg takes (24000/1001) */
+interface FrameRate { fps: number; expr: string }
+
+/** Rates an export can have; anything else (variable, 12 fps, 120 fps...) is conformed to one of these */
+const OUTPUT_RATES: FrameRate[] = ['24000/1001', '24', '25', '30000/1001', '30', '50', '60000/1001', '60'].map((expr) => {
+  const [a, b] = expr.split('/').map(Number)
+  return { fps: a / (b || 1), expr }
+})
+
+const sameRate = (a: number, b: number) => Math.abs(a - b) < 0.005
+
+/**
+ * The rate most of the video runs at (by seconds on the timeline). Exporting 24 fps material at 30
+ * would repeat one frame in five, which shows as a small stutter.
+ */
+function pickFrameRate(clips: { fps: number; duration: number }[]): FrameRate {
+  let best = DEFAULT_RATE
+  let bestSeconds = 0
+  for (const rate of OUTPUT_RATES) {
+    const seconds = clips.reduce((sum, c) => sum + (sameRate(c.fps, rate.fps) ? c.duration : 0), 0)
+    if (seconds > bestSeconds + 1e-6) { best = rate; bestSeconds = seconds }
+  }
+  return best
+}
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2)
 const num = (n: number) => Number(n.toFixed(4))
@@ -552,8 +580,8 @@ interface Segment { fromFrame: number; toFrame: number; clips: MontageClip[] }
  * Cuts the picture at every video/image clip boundary (snapped to the frame grid). Inside a segment
  * the same clips are visible from start to end, so each segment renders with only those inputs.
  */
-function planSegments(visuals: MontageClip[], totalFrames: number, trackOrder: Map<string, number>): Segment[] {
-  const toFrame = (t: number) => Math.min(totalFrames, Math.max(0, Math.round(t * FPS)))
+function planSegments(visuals: MontageClip[], totalFrames: number, trackOrder: Map<string, number>, fps: number): Segment[] {
+  const toFrame = (t: number) => Math.min(totalFrames, Math.max(0, Math.round(t * fps)))
   const cuts = new Set<number>([0, totalFrames])
   for (const c of visuals) { cuts.add(toFrame(c.start)); cuts.add(toFrame(c.start + c.duration)) }
   const sorted = [...cuts].sort((a, b) => a - b)
@@ -587,9 +615,6 @@ export async function renderMontage(doc: MontageDoc, outputPath: string, opts: M
   const clips = doc.clips.filter((c) => trackOrder.has(c.trackId) && c.duration > 0)
   const total = clips.reduce((max, c) => Math.max(max, c.start + c.duration), 0)
   if (total <= 0) throw new Error('El montaje está vacío')
-  const totalFrames = Math.max(1, Math.round(total * FPS))
-  const totalSeconds = totalFrames / FPS
-
   const { width, height } = montageSize(doc.aspect)
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openfield-montage-'))
   const downloads = new Map<string, string>()
@@ -602,6 +627,28 @@ export async function renderMontage(doc: MontageDoc, outputPath: string, opts: M
   const report = (p: number) => opts.onProgress?.(Math.min(99, Math.max(0, p)))
 
   try {
+    const visuals = clips.filter((c) => (c.kind === 'video' || c.kind === 'image') && trackById.get(c.trackId)?.kind === 'video')
+    const files = new Map<string, string>()
+    for (const c of visuals) files.set(c.id, await resolveClipFile(c, downloads))
+    const probed = new Map<string, VisualInfo>()
+    const probeVisual = async (file: string) => {
+      if (!probed.has(file)) {
+        let v: Awaited<ReturnType<ReturnType<typeof getFFmpeg>['probe']>>['streams'][number] | undefined
+        try { v = (await getFFmpeg().probe(file)).streams.find((s) => s.codecType === 'video') } catch {}
+        const fps = v?.fps && Number.isFinite(v.fps) ? v.fps : 0
+        probed.set(file, {
+          w: v?.width || width, h: v?.height || height, codec: v?.codec ?? '', fps,
+          frames: v?.frames ?? (v?.duration && fps ? Math.round(v.duration * fps) : 0),
+        })
+      }
+      return probed.get(file)!
+    }
+    const videoRates: { fps: number; duration: number }[] = []
+    for (const c of visuals) if (c.kind === 'video') videoRates.push({ fps: (await probeVisual(files.get(c.id)!)).fps, duration: c.duration })
+    const rate = pickFrameRate(videoRates)
+    const totalFrames = Math.max(1, Math.round(total * rate.fps))
+    const totalSeconds = totalFrames / rate.fps
+
     // 1. Audio
     const ducking = computeDucking(doc)
     const audible = (c: MontageClip) => !trackById.get(c.trackId)?.muted && ((c.volume ?? 1) > 0 || !!c.volumeKeys?.some((k) => k.v > 0))
@@ -629,32 +676,14 @@ export async function renderMontage(doc: MontageDoc, outputPath: string, opts: M
     })
 
     // 2. Picture, one segment at a time
-    const visuals = clips.filter((c) => (c.kind === 'video' || c.kind === 'image') && trackById.get(c.trackId)?.kind === 'video')
     const captions = clips.filter((c) => c.kind === 'caption' && trackById.get(c.trackId)?.kind === 'caption' && c.text?.trim())
-    const files = new Map<string, string>()
-    for (const c of visuals) files.set(c.id, await resolveClipFile(c, downloads))
-    const probed = new Map<string, { w: number; h: number; codec: string }>()
-    const probeVisual = async (file: string) => {
-      if (!probed.has(file)) {
-        let w = 0, h = 0, codec = ''
-        try {
-          const info = await getFFmpeg().probe(file)
-          const v = info.streams.find((s) => s.codecType === 'video')
-          w = v?.width ?? 0
-          h = v?.height ?? 0
-          codec = v?.codec ?? ''
-        } catch {}
-        probed.set(file, { w: w || width, h: h || height, codec })
-      }
-      return probed.get(file)!
-    }
-    const segments = planSegments(visuals, totalFrames, trackOrder)
+    const segments = planSegments(visuals, totalFrames, trackOrder, rate.fps)
     const list: string[] = []
     for (const [i, seg] of segments.entries()) {
       const name = `seg_${String(i).padStart(5, '0')}.mp4`
-      await renderSegment(seg, name, { width, height, files, probe: probeVisual, captions, trackById, trackOrder, tmpDir }, {
+      await renderSegment(seg, name, { width, height, rate, files, probe: probeVisual, captions, trackById, trackOrder, tmpDir }, {
         signal: opts.signal,
-        onTime: (t) => report(10 + ((seg.fromFrame / FPS + t) / totalSeconds) * 85),
+        onTime: (t) => report(10 + ((seg.fromFrame / rate.fps + t) / totalSeconds) * 85),
       })
       list.push(`file '${name}'`)
     }
@@ -680,25 +709,52 @@ export async function renderMontage(doc: MontageDoc, outputPath: string, opts: M
   }
 }
 
+interface VisualInfo {
+  w: number
+  h: number
+  codec: string
+  /** 0 when unknown */
+  fps: number
+  /** Frames in the video stream, 0 when unknown */
+  frames: number
+}
+
 interface SegmentContext {
   width: number
   height: number
+  rate: FrameRate
   files: Map<string, string>
-  /** Pixel size and codec of a source file (cached) */
-  probe: (file: string) => Promise<{ w: number; h: number; codec: string }>
+  /** Pixel size, codec and frame count of a source file (cached) */
+  probe: (file: string) => Promise<VisualInfo>
   captions: MontageClip[]
   trackById: Map<string, MontageTrack>
   trackOrder: Map<string, number>
   tmpDir: string
 }
 
+/**
+ * Where to start reading a video so output frame k shows the source at `srcStart + k / fps`.
+ * Seeks land half a frame before the wanted one, so rounding never skips it. At the same rate each
+ * output frame takes the next source frame; otherwise `shift` keeps the sub-frame phase, so the
+ * cadence carries on through a cut in the middle of a clip.
+ */
+function videoStart(srcStart: number, src: VisualInfo, fps: number): { seek: number; shift: number } {
+  const t = Math.max(0, srcStart)
+  if (!src.fps) return { seek: t, shift: 0 }
+  const same = sameRate(src.fps, fps)
+  let n = same ? Math.round(t * src.fps + 1e-4) : Math.floor(t * src.fps + 1e-4)
+  if (src.frames > 0) n = Math.min(n, src.frames - 1)
+  return { seek: Math.max(0, (n - 0.5) / src.fps), shift: same ? 0 : Math.min(0, n / src.fps - t) }
+}
+
 /** One segment: its visible clips letterboxed on black, captions of the stretch burned in, video only */
 async function renderSegment(seg: Segment, name: string, ctx: SegmentContext, opts: FfmpegRunOptions): Promise<void> {
   const { width, height } = ctx
+  const { fps: FPS, expr: RATE } = ctx.rate
   const frames = seg.toFrame - seg.fromFrame
   const from = seg.fromFrame / FPS
   const dur = frames / FPS
-  const args: string[] = ['-f', 'lavfi', '-t', String(num(dur)), '-i', `color=c=black:s=${width}x${height}:r=${FPS}`]
+  const args: string[] = ['-f', 'lavfi', '-t', String(num(dur)), '-i', `color=c=black:s=${width}x${height}:r=${RATE}`]
   const filters: string[] = []
   let label = '0:v'
 
@@ -710,12 +766,15 @@ async function renderSegment(seg: Segment, name: string, ctx: SegmentContext, op
     // The bottom plain clip keeps the original fast path (opaque letterbox on black). Anything placed,
     // keyed or on top of other clips becomes a transparent layer composited over what is below.
     const composite = !isPlain(e, clip.motion) || i > 0
-    const src = composite ? await ctx.probe(file) : null
+    const src = await ctx.probe(file)
     // VP8/VP9 alpha only decodes through libvpx
-    const decoder = src && /^vp[89]$/.test(src.codec) && /\.webm$/i.test(file) ? ['-c:v', src.codec === 'vp9' ? 'libvpx-vp9' : 'libvpx'] : []
+    const decoder = composite && /^vp[89]$/.test(src.codec) && /\.webm$/i.test(file) ? ['-c:v', src.codec === 'vp9' ? 'libvpx-vp9' : 'libvpx'] : []
     const input = nextInput++
-    if (clip.kind === 'image') args.push('-loop', '1', '-framerate', String(FPS), '-t', String(num(dur)), '-i', file)
-    else args.push('-threads', '2', ...decoder, '-ss', String(num(Math.max(0, clip.offset + (from - clip.start)))), '-t', String(num(dur)), '-i', file)
+    const read = videoStart(clip.offset + (from - clip.start), src, FPS)
+    // Exactly on the output grid from the first frame; a still already is
+    const timing = clip.kind === 'image' ? `fps=${RATE}` : `setpts=PTS-STARTPTS${read.shift ? `${read.shift.toFixed(6)}/TB` : ''},fps=${RATE}:start_time=0`
+    if (clip.kind === 'image') args.push('-loop', '1', '-framerate', RATE, '-t', String(num(dur)), '-i', file)
+    else args.push('-threads', '2', ...decoder, '-ss', read.seek.toFixed(6), '-t', String(num(dur + READ_MARGIN)), '-i', file)
 
     if (composite) {
       const opacity = Array.from({ length: frames }, (_, k) => Math.max(0, Math.min(1, Math.round(clipOpacityAt(clip, from + k / FPS - clip.start) * 10000) / 10000)))
@@ -733,14 +792,14 @@ async function renderSegment(seg: Segment, name: string, ctx: SegmentContext, op
         const maskFile = `mask_${key}.png`
         if (!masks.has(key)) {
           if (!syncFs.existsSync(path.join(ctx.tmpDir, maskFile))) await runFfmpeg(maskArgs(bw, bh, e.radius, maskFile), ctx.tmpDir, { signal: opts.signal })
-          args.push('-loop', '1', '-framerate', String(FPS), '-t', String(num(dur)), '-i', maskFile)
+          args.push('-loop', '1', '-framerate', RATE, '-t', String(num(dur)), '-i', maskFile)
           masks.set(key, nextInput++)
         }
         maskInput = masks.get(key)
       }
-      filters.push(`[${input}:v]setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=${num(dur)},trim=duration=${num(dur)},setpts=PTS-STARTPTS[c${i}pre]`)
+      filters.push(`[${input}:v]setsar=1,${timing},tpad=stop_mode=clone:stop_duration=${num(dur)},trim=duration=${num(dur)},setpts=PTS-STARTPTS[c${i}pre]`)
       const layer = layerFilters({
-        input, maskInput, W: width, H: height, sw: clip.sourceWidth || src!.w, sh: clip.sourceHeight || src!.h,
+        input, maskInput, W: width, H: height, sw: clip.sourceWidth || src.w, sh: clip.sourceHeight || src.h,
         srcStart: clip.offset + (from - clip.start), dur, fps: FPS, e, motion: clip.motion, opacity, id: `c${i}`, opacityCmdFile,
       }, `c${i}pre`, label)
       filters.push(...layer.filters)
@@ -768,7 +827,7 @@ async function renderSegment(seg: Segment, name: string, ctx: SegmentContext, op
     // object-contain on black, held on its last frame if the source runs short
     filters.push(
       `[${input}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${FPS},format=yuv420p,` +
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,${timing},format=yuv420p,` +
       `tpad=stop_mode=clone:stop_duration=${num(dur)},trim=duration=${num(dur)},setpts=PTS-STARTPTS${cmd}[v${i}]`,
     )
     filters.push(
@@ -801,11 +860,11 @@ async function renderSegment(seg: Segment, name: string, ctx: SegmentContext, op
     '-filter_complex_script', graph,
     '-map', '[vout]',
     '-frames:v', String(frames),
-    '-r', String(FPS),
+    '-r', RATE,
     '-an',
     // Identical settings in every segment, so they join without re-encoding
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-threads', String(ENCODE_THREADS),
-    '-video_track_timescale', String(FPS * 1000),
+    '-video_track_timescale', String(Math.ceil(FPS) * 1000),
     name,
   )
   await runFfmpeg(args, ctx.tmpDir, opts)

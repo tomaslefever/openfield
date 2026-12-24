@@ -216,6 +216,33 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
     resolutions: ['1080p', '2k', '4k'],
     aspectRatios: [],
   },
+  // FLUX Video Upscaler V2 (2026-12-22): one MP4 up to 60 s and 50 MB, source frame rate kept up to
+  // 30 fps. Per output second at 1080p / 2K / 4K: precise $0.084 / $0.15 / $0.33, creative $0.12 /
+  // $0.21 / $0.474 (precise 1080p here)
+  {
+    id: 'blackforestlabs/flux-video-upscale',
+    name: 'FLUX Video Upscaler V2',
+    category: 'Black Forest Labs',
+    type: 'video',
+    costPerSecond: 0.084,
+    resolutions: ['1080p', '2K', '4K', '1080p Creative', '2K Creative', '4K Creative'],
+    aspectRatios: [],
+  },
+  // VEED Fabric 2.0 (2026-12-22): one portrait + one audio (up to 5 min) → talking video, 720p only,
+  // no prompt. $0.10 per second
+  {
+    id: 'veed/fabric-2.0',
+    name: 'VEED Fabric 2.0',
+    category: 'VEED',
+    type: 'video',
+    costPerSecond: 0.10,
+    resolutions: ['720p'],
+    aspectRatios: [],
+  },
+  // Mirelo SFX 2.1, video-to-video (2026-12-22): the same clip back with a generated soundtrack.
+  // $0.020 per second of audio in stereo, $0.015 in mono (the audio-only endpoints are further down)
+  { id: 'mirelo-ai/sfx2.1/video-to-video', name: 'Mirelo SFX 2.1', category: 'Mirelo', type: 'video', costPerSecond: 0.02, resolutions: [], aspectRatios: [] },
+  { id: 'mirelo-ai/sfx2.1/video-to-video/mono', name: 'Mirelo SFX 2.1 Mono', category: 'Mirelo', type: 'video', costPerSecond: 0.015, resolutions: [], aspectRatios: [] },
   // Kandinsky Video SR 2.0 (2026-12-10): upscales one clip ×2 / ×2.25 / ×4, resampled to 24 fps and
   // trimmed to 15 s (361 frames); audio is kept. $0.0003 per megapixel of output (width × height ×
   // frames): a 720p source at ×2 (2560×1440) is about $0.0265 per second (shown here)
@@ -622,6 +649,13 @@ export const FAL_MODELS: FalModelCatalogEntry[] = [
   { id: 'bytedance/seed-audio-1.5/video-dubbing', name: 'Seed Audio 1.5 Video Dubbing', category: 'ByteDance', type: 'audio', costPerSecond: 0.01, resolutions: [], aspectRatios: [] },
   { id: 'bytedance/seed-audio-1.5/video-translation', name: 'Seed Audio 1.5 Video Translation', category: 'ByteDance', type: 'audio', costPerSecond: 0.015, resolutions: [], aspectRatios: [] },
   { id: 'bytedance/seed-audio-1.5/stem-separation', name: 'Seed Audio 1.5 Stem Separation', category: 'ByteDance', type: 'audio', costPerSecond: 0.0025, resolutions: [], aspectRatios: [] },
+
+  // Mirelo SFX 2.1 (fal.ai/models/mirelo-ai/sfx2.1/*, 2026-12-22): sound effects and ambience up to
+  // 600 s, from a prompt or matched to a video. $0.020 per second in stereo, $0.015 in mono, per sample
+  { id: 'mirelo-ai/sfx2.1/text-to-audio', name: 'Mirelo SFX 2.1', category: 'Mirelo', type: 'audio', costPerSecond: 0.02, resolutions: [], aspectRatios: [] },
+  { id: 'mirelo-ai/sfx2.1/text-to-audio/mono', name: 'Mirelo SFX 2.1 Mono', category: 'Mirelo', type: 'audio', costPerSecond: 0.015, resolutions: [], aspectRatios: [] },
+  { id: 'mirelo-ai/sfx2.1/video-to-audio', name: 'Mirelo SFX 2.1 Video to Audio', category: 'Mirelo', type: 'audio', costPerSecond: 0.02, resolutions: [], aspectRatios: [] },
+  { id: 'mirelo-ai/sfx2.1/video-to-audio/mono', name: 'Mirelo SFX 2.1 Video to Audio Mono', category: 'Mirelo', type: 'audio', costPerSecond: 0.015, resolutions: [], aspectRatios: [] },
 ]
 
 /**

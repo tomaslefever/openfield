@@ -490,7 +490,7 @@ export function QuickPromptComposer({
           <button
             onClick={handleGenerate}
             disabled={!fullPrompt || generating}
-            className="flex-shrink-0 w-8 h-8 bg-accent-600 hover:bg-accent-500 disabled:bg-surface-700 disabled:text-surface-600 text-on-accent rounded-full flex items-center justify-center transition-colors"
+            className="flex-shrink-0 w-8 h-8 bg-brand hover:bg-brand-hover disabled:bg-surface-700 disabled:text-surface-600 text-on-brand rounded-full flex items-center justify-center transition-colors"
           >
             {generating ? (
               <RefreshCw size={14} className="animate-spin" />

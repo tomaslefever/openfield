@@ -2119,6 +2119,8 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   }
 
   const handleGenerate = useCallback(() => {
+    // Enter must not do what the disabled button would not
+    if (disabled) return
     const persistEnv = () => {
       const wsStore = useWorkspaceStore.getState()
       if (hosted || !wsStore.activeId) return
@@ -2170,13 +2172,14 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       return
     }
 
-    if (activeId === 'omnihuman-1-5' || activeId === 'omnihuman-2-0') {
+    if (activeId === 'omnihuman-1-5' || activeId === 'omnihuman-2-0' || currentModel.durationFromAudio) {
+      const label = currentModel.durationFromAudio ? cleanModelName(currentModel.name) : 'OmniHuman'
       if (imageRefItems.length === 0 && imageRefEntries.filter(e => e.base64).length === 0) {
-        showError('Adjunta una imagen (retrato) para OmniHuman')
+        showError(`Adjunta una imagen (retrato) para ${label}`)
         return
       }
       if (audioRefItems.length === 0) {
-        showError('Adjunta un audio para OmniHuman')
+        showError(`Adjunta un audio para ${label}`)
         return
       }
     }
@@ -2308,7 +2311,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       resolution: isSeedanceDraftRes ? '480p' : resolution,
       batchSize,
       // OmniHuman is audio-driven: the audio determines the length, no duration/FPS
-      duration: mode === 'video' && activeId !== 'omnihuman-1-5' && activeId !== 'omnihuman-2-0' && (!isReplicate || isPVideo || isPVideo2Pro || replicateTimed) ? duration : undefined,
+      duration: mode === 'video' && !currentModel.durationFromAudio && activeId !== 'omnihuman-1-5' && activeId !== 'omnihuman-2-0' && (!isReplicate || isPVideo || isPVideo2Pro || replicateTimed) ? duration : undefined,
       fps: mode === 'video' && activeId !== 'omnihuman-1-5' && activeId !== 'omnihuman-2-0' && (!isReplicate || isPVideo)
         ? (isPVideo ? pVideoFps : (hasFpsChoice ? fps : undefined))
         : undefined,
@@ -2355,7 +2358,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     for (let i = 0; i < variants; i++) onGenerate({ ...generateParams, batchSize: 1 })
     setExpanded(false)
     if (!embedded) clearDraft()
-  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, gpt26Opts, gpt26Value, gpt26Variant, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded, hosted, hostAllowEmpty])
+  }, [prompt, aspectRatio, resolution, batchSize, duration, fps, imageBase64, imageMime, refs, firstFrameBase64, firstFrameUrl, lastFrameBase64, lastFrameUrl, currentModel, onGenerate, mode, isFFLF, multiShots, multiPrompt, soundEnabled, instrumental, showRefsModal, imageRefEntries, elements, isReplicate, isFal, isMachgen, isHiggsfield, isMarketingStudio, msEnhancePrompt, msPresetId, msQuality, msModeration, isAiInfluencer, isMotionTransfer, influencerOpts, hasFpsChoice, isPVideo, isPruna, pVideoFps, pVideoDraft, isPVideo2Pro, pVideo2ProRef, pVideoProMode, pVideoKeepAudio, isSeedanceDraftRes, replicateVoice, replicateLanguage, upscaleEngine, gpt26Opts, gpt26Value, gpt26Variant, cameraEnabled, cameraDisabled, cameraBody, cameraLens, cameraShot, cameraLevel, cameraMovement, lighting, filmLook, cameraSpeed, embedded, hosted, hostAllowEmpty, disabled])
 
   const ffImageSrc = firstFrameUrl
     ? srcUrl(firstFrameUrl)
@@ -3504,7 +3507,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               {mode === 'video' && currentModel.durationFromInputVideo && (
                 <span
                   className="flex items-center h-7 px-2.5 rounded-pill text-[11px] border bg-surface-900/90 border-surface-700/80 text-surface-300 shadow-sm"
-                  title={isMotionTransfer ? `Motion Transfer usa el video de origen (mín. 4 s, se recorta a ${currentModel.durationMax ?? 30} s): la duración y el coste salen de su largo` : 'El upscale procesa el video completo: la duración y el coste salen de su largo'}
+                  title={isMotionTransfer ? `Motion Transfer usa el video de origen (mín. 4 s, se recorta a ${currentModel.durationMax ?? 30} s): la duración y el coste salen de su largo` : 'Se procesa el video completo: la duración y el coste salen de su largo'}
                 >
                   {(() => {
                     const secs = refs.find(r => r.mime.startsWith('video/'))?.duration
@@ -3512,7 +3515,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
                   })()}
                 </span>
               )}
-              {mode === 'video' && !currentModel.durationFromInputVideo && currentModel.t2vId !== 'omnihuman-1-5' && currentModel.t2vId !== 'omnihuman-2-0' && currentModel.t2vId !== 'pruna/p-video-2-pro-avatar' && (!isReplicate || isPVideo || isPVideo2Pro || replicateTimed) && !(multiShots && isKling30) && (
+              {mode === 'video' && !currentModel.durationFromInputVideo && !currentModel.durationFromAudio && currentModel.t2vId !== 'omnihuman-1-5' && currentModel.t2vId !== 'omnihuman-2-0' && currentModel.t2vId !== 'pruna/p-video-2-pro-avatar' && (!isReplicate || isPVideo || isPVideo2Pro || replicateTimed) && !(multiShots && isKling30) && (
                 <StreamDuration
                   value={duration}
                   options={currentModel.durationOptions}
@@ -3772,7 +3775,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               {/* Right side: Generate button */}
               <div className="self-end shrink-0">
                 <button onClick={handleGenerate} disabled={disabled || (hostAllowEmpty ? false : mode === 'audio' ? !prompt.trim() : (showRefsModal ? !prompt.trim() || (!imageRefEntries.some(e => e.base64) && !imageBase64 && refs.length === 0) : (multiShots ? !multiPrompt.some(s => s.prompt.trim()) || multiPrompt.reduce((a, x) => a + x.duration, 0) > 15 : (isFFLF ? (!prompt.trim() && !firstFrameBase64 && !(isMachgen && lastFrameBase64)) : (isAiInfluencer ? false : isMotionTransfer ? (!hasVideoRef || (!hasImageRef && !imageBase64 && !imageRefEntries.some(e => e.base64))) : isHiggsfield ? !prompt.trim() : (isPVideo || isPVideo2Pro) ? !prompt.trim() : (isReplicate ? (!prompt.trim() && !imageBase64 && !refs.some(r => r.mime.startsWith('audio/')) && !refs.some(r => r.mime.startsWith('video/'))) : !prompt.trim() && !imageBase64 && !firstFrameBase64 && refs.length === 0))))))}
-                  className={`flex-shrink-0 aspect-square flex flex-col items-center justify-center gap-0.5 ${iconOnlyGenerate ? 'w-10 h-10 p-0' : 'w-16 h-16 p-1'} bg-accent-600 hover:bg-accent-500 disabled:bg-accent-600/50 disabled:cursor-not-allowed text-on-accent rounded-full text-sm font-medium transition-all active:scale-[0.97] cursor-pointer`}
+                  className={`flex-shrink-0 aspect-square flex flex-col items-center justify-center gap-0.5 ${iconOnlyGenerate ? 'w-10 h-10 p-0' : 'w-16 h-16 p-1'} bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-full text-sm font-medium transition-all active:scale-[0.97] cursor-pointer`}
                   title="Generar">
                   {iconOnlyGenerate ? (
                     <Sparkles size={16} />

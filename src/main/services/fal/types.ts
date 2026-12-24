@@ -32,7 +32,8 @@ export interface FalFile {
 }
 
 export interface FalVideoResult {
-  video: FalFile
+  /** Mirelo SFX answers a list, one per sample */
+  video: FalFile | FalFile[]
 }
 
 export interface FalImageResult {
@@ -42,7 +43,8 @@ export interface FalImageResult {
 export interface FalAudioResult {
   audio_url?: string | FalFile
   audio_file?: FalFile
-  audio?: string | FalFile
+  /** Mirelo SFX answers a list, one per sample */
+  audio?: string | FalFile | FalFile[]
 }
 
 export type FalResult = FalVideoResult | FalImageResult | FalAudioResult | Record<string, any>

@@ -1001,7 +1001,7 @@ export function ElementsPage() {
                 Define un personaje, avatar, entorno u objeto una sola vez y reutilízalo con @ en cualquier prompt
                 para mantener la consistencia entre imágenes y videos.
               </p>
-              <button onClick={() => setShowWizard(true)} className="btn-primary mt-6 flex items-center gap-1.5">
+              <button onClick={() => setShowWizard(true)} className="btn-secondary mt-6 flex items-center gap-1.5">
                 <Plus size={14} /> Nuevo elemento
               </button>
             </div>

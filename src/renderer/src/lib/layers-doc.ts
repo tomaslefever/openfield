@@ -23,6 +23,8 @@ export interface ProviderCaps {
   svg: boolean
   /** Same picture at 2K / 4K / 8K */
   upscale: boolean
+  /** decompose also offers Ideogram 4.6 Layerize */
+  ideogramSplit: boolean
   /** Most objects one extraction takes */
   maxObjects: number
 }
@@ -37,6 +39,8 @@ export interface Layer {
   scale: number
   /** A full opaque picture (background) rather than an element with alpha */
   opaque: boolean
+  /** Dragging does not move it. Unset: locked when opaque (a background), free otherwise */
+  locked?: boolean
   prompt?: string
   /** A text layer: the bitmap is drawn from these and redrawn whenever they change */
   text?: TextProps
@@ -178,6 +182,25 @@ export function toCanvasSize(img: CanvasImageSource, width: number, height: numb
   ctx.drawImage(img, 0, 0, width, height)
   return c
 }
+
+/** Where a cropped layer goes, as fractions of the canvas (see the layer engine) */
+export interface LayerPlacement { x: number; y: number; width: number; height: number; rotation: number }
+
+/** A cropped layer drawn at its place on a clear canvas, turned around its own centre */
+export function placeInCanvas(img: CanvasImageSource, at: LayerPlacement, width: number, height: number): HTMLCanvasElement {
+  const c = makeCanvas(width, height)
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  const w = at.width * width
+  const h = at.height * height
+  ctx.translate(at.x * width + w / 2, at.y * height + h / 2)
+  ctx.rotate((at.rotation * Math.PI) / 180)
+  ctx.drawImage(img, -w / 2, -h / 2, w, h)
+  return c
+}
+
+/** Ideogram 4.6 Layerize picks the number of layers: price of a background and 4 elements */
+export const IDEOGRAM_SPLIT_ESTIMATE = 0.16
 
 /** An imported picture as a layer bitmap: fitted inside the canvas and centred, nothing cropped */
 export function containInCanvas(img: HTMLImageElement, width: number, height: number): HTMLCanvasElement {

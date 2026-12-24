@@ -50,6 +50,21 @@ module.exports = {
           'navy-ink': v('block-navy-ink'),
         },
         magenta: v('accent-magenta'),
+        // The one brand hue (Openfield design system): primary action and focus ring only
+        brand: {
+          DEFAULT: v('brand'),
+          hover: v('brand-hover'),
+          text: v('brand-text'),
+          soft: v('brand-soft'),
+        },
+        'on-brand': v('on-brand'),
+        'control-border': v('control-border'),
+        success: v('success'),
+        warning: v('warning'),
+        danger: v('danger'),
+        // Errors are crimson, never the brand red: Tailwind's red and rose both resolve to the danger family
+        red: { 50: '#fff1f4', 100: '#ffe1e8', 200: '#ffc9d5', 300: '#ffa3b8', 400: '#ff7a99', 500: '#e11d48', 600: '#b4123a', 700: '#8f0f2f', 800: '#740d27', 900: '#5c0a1f', 950: '#3a0613' },
+        rose: { 50: '#fff1f4', 100: '#ffe1e8', 200: '#ffc9d5', 300: '#ffa3b8', 400: '#ff7a99', 500: '#e11d48', 600: '#b4123a', 700: '#8f0f2f', 800: '#740d27', 900: '#5c0a1f', 950: '#3a0613' },
         // shadcn theme tokens ─ mapped to the tokens above
         background: v('canvas'),
         foreground: v('ink'),
@@ -66,12 +81,12 @@ module.exports = {
           foreground: v('ink-muted'),
         },
         destructive: {
-          DEFAULT: '#ef4444',
-          foreground: '#ffffff',
+          DEFAULT: v('danger'),
+          foreground: v('canvas'),
         },
         border: v('surface-700'),
         input: v('surface-700'),
-        ring: v('accent-500'),
+        ring: v('brand'),
         sidebar: {
           DEFAULT: v('surface-950'),
           foreground: v('ink'),
@@ -80,7 +95,7 @@ module.exports = {
           accent: v('surface-800'),
           'accent-foreground': v('ink'),
           border: v('surface-800'),
-          ring: v('accent-500'),
+          ring: v('brand'),
         },
       },
       fontFamily: {

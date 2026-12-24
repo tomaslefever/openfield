@@ -212,7 +212,7 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
                 setSelectedColor(PRESET_COLORS[Math.floor(Math.random() * PRESET_COLORS.length)])
                 setShowCreateModal(true)
               }}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-pill bg-accent-600 hover:bg-accent-500 text-on-accent font-medium text-sm transition-all active:scale-[0.98]"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-pill bg-brand hover:bg-brand-hover text-on-brand font-medium text-sm transition-all active:scale-[0.98]"
             >
               <Plus size={16} />
               <span>Nuevo Workspace</span>
@@ -316,9 +316,9 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
                 setSelectedColor(PRESET_COLORS[Math.floor(Math.random() * PRESET_COLORS.length)])
                 setShowCreateModal(true)
               }}
-              className="block-lilac group relative aspect-square rounded-2xl p-6 flex flex-col items-center justify-center gap-3 transition-all duration-200 text-center cursor-pointer hover:brightness-[1.03] dark:hover:brightness-125"
+              className="group relative aspect-square rounded-2xl p-6 flex flex-col items-center justify-center gap-3 border border-dashed border-control-border bg-surface-soft text-ink transition-colors duration-200 text-center cursor-pointer hover:border-brand"
             >
-              <div className="w-12 h-12 rounded-full bg-accent-600 text-on-accent flex items-center justify-center transition-transform group-hover:scale-105">
+              <div className="w-12 h-12 rounded-full bg-ink text-canvas flex items-center justify-center transition-transform group-hover:scale-105">
                 <Plus size={24} />
               </div>
               <div>
@@ -661,7 +661,7 @@ export function WorkspaceHubPage({ onOpenPage }: { onOpenPage?: (page: Page) => 
                 <button
                   type="submit"
                   disabled={!newName.trim() || creating}
-                  className="px-5 py-2 rounded-pill bg-accent-600 hover:bg-accent-500 disabled:opacity-50 text-sm font-medium text-on-accent transition-all"
+                  className="px-5 py-2 rounded-pill bg-brand hover:bg-brand-hover disabled:opacity-50 text-sm font-medium text-on-brand transition-all"
                 >
                   {creating ? 'Creando...' : 'Crear Workspace'}
                 </button>

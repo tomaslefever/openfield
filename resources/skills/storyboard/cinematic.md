@@ -34,6 +34,7 @@ The subject is lit only by the light of the place: same key direction, color tem
 - **Height and distance** stated: eye level, chest height, ground level, top-down.
 - **Support names the feeling**: locked off (lets the moment sit), dolly (deliberate), Steadicam (floating with a character), handheld (present, half a beat late), car mount, crane, drone.
 - **Every move has a motive**: it follows someone, reveals something or lands on a detail.
+- **Signature moves** (drone dive, wheel cam, top-down spiral, orbit, push-in through glass, whip pan, transfer between vehicles, dolly zoom, chase cam, free fall): taken from get_skill("camera-moves"), named in the Camera column, with quieter shots around each one.
 - **Coverage**: an insert of a hand or an object between two wide shots buys an edit point and hides continuity breaks.
 
 ## MOTION

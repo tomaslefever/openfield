@@ -32,6 +32,7 @@ import { getPromptLibraryTools } from './prompt-library-tools'
 import { getTimelineTools } from './timeline-tools'
 import { getVoiceTools } from './voice-tools'
 import { getVoiceCloneTools } from './voice-clone-tools'
+import { getAccountTools } from './account-tools'
 import { getLayoutTools } from './layout-tools'
 import { getSkillTools, skillResources, readSkillResource, listSkillPrompts, getSkillPrompt, CHARACTER_VIDEO_RULES } from './skills'
 import { MODEL_CONFIRMATION_PROP, requireVideoModelConfirmation, VIDEO_MODEL_RULE } from './video-confirmation'
@@ -66,7 +67,7 @@ const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 const WORKSPACE_SCOPED_TOOLS = new Set([
   'generate', 'recreate_generation', 'import_asset', 'list_assets',
   'generate_scene_image', 'generate_scene_video', 'generate_transition',
-  'voice_generate', 'voice_design', 'seed_audio_generate', 'music_generate', 'video_to_music', 'timeline_list', 'timeline_create',
+  'voice_generate', 'voice_design', 'seed_audio_generate', 'sfx_generate', 'music_generate', 'video_to_music', 'timeline_list', 'timeline_create',
 ])
 const WORKSPACE_ID_PROP = {
   type: 'string',
@@ -606,6 +607,9 @@ function getTools(): McpTool[] {
     ...getVoiceTools(),
     ...getVoiceCloneTools(),
 
+    // ─── Provider accounts (balances) ───────────────────────────
+    ...getAccountTools(),
+
     // ─── Writing skills (short dramas, Seedance prompts) ────────
     ...getSkillTools(),
   ]
@@ -678,7 +682,7 @@ const RESOURCE_TEMPLATES = [
   { uriTemplate: 'example://{service}/{endpoint}', name: 'Endpoint example', description: 'Code example / sample payload of a service endpoint', mimeType: 'text/typescript' },
   { uriTemplate: 'source://{service}/{endpoint}', name: 'Endpoint source', description: 'Implementation source of a service endpoint', mimeType: 'text/typescript' },
   { uriTemplate: 'models://{service}', name: 'Model catalog', description: 'Live model catalog of a service', mimeType: 'application/json' },
-  { uriTemplate: 'skill://{name}', name: 'Writing skill', description: 'A writing method (short-drama-screenwriter, seedance-2-5-prompt-writer, ugc-reel-creator, avatar-creator, storyboard and its styles as skill://storyboard/<style>, explainer-video)', mimeType: 'text/markdown' },
+  { uriTemplate: 'skill://{name}', name: 'Writing skill', description: 'A writing method (short-drama-screenwriter, seedance-2-5-prompt-writer, ugc-reel-creator, avatar-creator, storyboard and its styles as skill://storyboard/<style>, camera-moves, explainer-video)', mimeType: 'text/markdown' },
 ]
 
 class HttpError extends Error {
@@ -859,6 +863,7 @@ export class McpBridgeServer {
               'UGC REELS AND SOCIAL VIDEOS (a character filmed as if on a phone, brand content, TikTok/Reels): read get_skill("ugc-reel-creator") first and follow its steps — brief, references, phone-shot keyframes the user validates, videos in reference mode (first frame + character + location as references), timeline edit, cost report.',
               'AVATARS AND TALKING HEADS (a real person or a presenter speaking to camera with their own or a cloned voice, lip-sync, spokesperson videos): read get_skill("avatar-creator") first and follow it — consent, material checklist, clean the original voice (Adobe Podcast Enhance by hand, or seed_audio_generate stem_separation), voice reference, character sheet and keyframes the user validates, a one-take model test before the batch, a transcription check of every take, timeline with captions, end card and music with ducking.',
               'STORYBOARDS (a script for a commercial, spot, brand film, short film or animated piece that has to become shots and frames before video): agree on the style and the level with the user (quick board with Nano-Banana 2.1, or advanced with the newest Seedream), then read get_skill("storyboard", style) first and follow it (style "cinematic" for a live-action film look; call it without style to list the styles) — narrative thread, visual motifs, look and fidelity blocks, a shot list with size, FOV, camera, generation mode, risk and plan B that the user approves BEFORE any frame, references, a look pilot frame, frames in small batches, animatic. Openfield owns this creative direction; a connected production panel (Kanvid) only defines where the documents are saved and in which format.',
+              'CINEMATIC CAMERA (action, chases, vehicles, sport, trailers, openings, hero moments, or a request for an epic or dynamic camera): read get_skill("camera-moves") when planning the shots and take each camera block from it, together with the skill of the piece. One move per shot, chosen by what the story needs, with quieter shots around it.',
               'EXPLAINERS AND MOTION GRAPHICS DRAWN IN CODE (explainers, data stories, maps, diagrams, product or app launches, kinetic type; no photoreal people): read get_skill("explainer-video") first and follow its Openfield notes: local engine, USD 0 in generation, render, then import_asset and the timeline.',
               `REELS AND VIDEOS WITH CHARACTERS:\n${CHARACTER_VIDEO_RULES}`,
               VIDEO_MODEL_RULE,

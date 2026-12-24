@@ -17,6 +17,8 @@ export interface StoredLayer {
   scale: number
   /** Opaque full picture (a background) rather than an element with alpha */
   opaque?: boolean
+  /** Dragging does not move it (unset: locked when opaque) */
+  locked?: boolean
   /** Last prompt that produced or edited the layer, for "regenerate" */
   prompt?: string
 }

@@ -25,6 +25,7 @@ import { registerApimartHandlers } from './apimart'
 import { registerKlingHandlers } from './kling'
 import { registerPrunaHandlers } from './pruna'
 import { registerViduHandlers } from './vidu'
+import { registerHappyOysterHandlers } from './happy-oyster'
 import { registerLayersHandlers } from './layers'
 import { registerUpdaterHandlers } from './updater'
 import { registerWorkspacesHandlers } from './workspaces'
@@ -58,6 +59,7 @@ export function registerIpcHandlers() {
   registerKlingHandlers(ctx)
   registerPrunaHandlers(ctx)
   registerViduHandlers(ctx)
+  registerHappyOysterHandlers(ctx)
   registerLayersHandlers(ctx)
   registerUpdaterHandlers(ctx)
   registerWorkspacesHandlers(ctx)

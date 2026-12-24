@@ -953,7 +953,7 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
                   onClick={clone}
                   disabled={!canClone}
                   title={cloneBlocker || 'Clonar voz'}
-                  className="flex-shrink-0 aspect-square w-16 h-16 p-1 flex flex-col items-center justify-center gap-1 bg-accent-600 hover:bg-accent-500 disabled:bg-accent-600/50 disabled:cursor-not-allowed text-on-accent rounded-xl font-medium transition-all active:scale-[0.97]"
+                  className="flex-shrink-0 aspect-square w-16 h-16 p-1 flex flex-col items-center justify-center gap-1 bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-xl font-medium transition-all active:scale-[0.97]"
                 >
                   {cloning ? <Loader size={16} className="animate-spin" /> : <AudioLines size={16} />}
                   <span className="text-[10px] leading-none opacity-90">{cloning ? 'Clonando' : 'Clonar'}</span>
@@ -1151,7 +1151,7 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
                   onClick={generate}
                   disabled={generating || !text.trim()}
                   title={!text.trim() ? 'Escribe un texto' : 'Generar (Ctrl + Enter)'}
-                  className="flex-shrink-0 aspect-square w-16 h-16 p-1 flex flex-col items-center justify-center gap-1 bg-accent-600 hover:bg-accent-500 disabled:bg-accent-600/50 disabled:cursor-not-allowed text-on-accent rounded-xl font-medium transition-all active:scale-[0.97]"
+                  className="flex-shrink-0 aspect-square w-16 h-16 p-1 flex flex-col items-center justify-center gap-1 bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-xl font-medium transition-all active:scale-[0.97]"
                 >
                   {generating ? <Loader size={16} className="animate-spin" /> : <Sparkles size={16} />}
                   <span className="text-[10px] leading-none opacity-90">{generating ? 'Generando' : 'Generar'}</span>

@@ -424,11 +424,13 @@ export async function mediaSourceFromAsset(asset: any): Promise<MediaSource> {
   let duration = finite(asset.duration, 0) || undefined
   let width = finite(asset.width, 0) || undefined
   let height = finite(asset.height, 0) || undefined
-  if (local && ((type !== 'image' && !duration) || (type !== 'audio' && !(width && height)))) {
+  if (local && (type === 'video' || (type !== 'image' && !duration) || (type !== 'audio' && !(width && height)))) {
     try {
       const info = await getFFmpeg().probe(local)
       if (!duration && info.duration > 0) duration = info.duration
       const v = info.streams.find((s) => s.codecType === 'video')
+      // The sound often outlasts the picture by a few ms; past that point the last frame would repeat
+      if (type === 'video' && v?.duration) duration = Math.min(duration ?? v.duration, v.duration)
       if (v?.width && v?.height && !(width && height)) { width = v.width; height = v.height }
     } catch {}
   }

@@ -26,6 +26,7 @@ import { PromptLibraryPage } from './pages/PromptLibraryPage'
 import { StoryboardPage } from './pages/StoryboardPage'
 import { WorkspaceHubPage } from './pages/WorkspaceHubPage'
 import { LivestreamPage } from './pages/LivestreamPage'
+import { WorldsPage } from './pages/WorldsPage'
 import { CanvasPage } from './pages/CanvasPage'
 import { TitleBar } from './components/TitleBar'
 import { PanicButton } from './components/PanicButton'
@@ -45,6 +46,7 @@ const pages: Record<Page, React.FC> = {
   voice: VoiceGenPage,
   music: MusicGenPage,
   livestream: LivestreamPage,
+  worlds: WorldsPage,
   canvas: CanvasPage,
   library: LibraryPage,
   elements: ElementsPage,

@@ -314,7 +314,7 @@ export function ProvidersPage() {
                             size="sm"
                             onClick={() => handleSaveKey(p)}
                             disabled={!draft.trim() || saving === p.id}
-                            className="h-9 px-4 text-xs bg-accent-600 hover:bg-accent-500 text-on-accent gap-1.5"
+                            className="h-9 px-4 text-xs bg-brand hover:bg-brand-hover text-on-brand gap-1.5"
                           >
                             {saving === p.id ? (
                               <Loader size={13} className="animate-spin" />

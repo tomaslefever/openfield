@@ -3,17 +3,18 @@ import { toast } from 'sonner'
 import {
   AlignCenter, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, ArrowDown, ArrowUp, Bold, BringToFront, Brush, Copy, Download, Eraser, Eye, EyeOff, FilePlus2, FlipHorizontal2, FlipVertical2,
-  FolderOpen, ImagePlus, Layers as LayersIcon, Loader, Maximize, Minus, MoreHorizontal, Plus, RefreshCw, Save, Scissors, SendToBack, Sparkles,
+  FolderOpen, ImagePlus, Layers as LayersIcon, Loader, Lock, LockOpen, Maximize, Minus, MoreHorizontal, Plus, Redo2, RefreshCw, Save, Scissors, SendToBack, Sparkles,
   SplitSquareVertical, Sun, Trash2, Type, Undo2, Upload, X,
 } from 'lucide-react'
 import { ImageLibraryPicker } from '../components/ImageLibraryPicker'
 import { PromptComposer } from '../components/PromptComposer'
+import { ConfirmDialog } from '../components/ui/confirm-dialog'
 import { useAppStore } from '../stores/app-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import {
   TEXT_FONTS, bytesToCanvas, canvasToBase64, canvasToBytes, containInCanvas, contentBounds, drawLayer, exportPdf, exportPng, exportPsd,
-  fitCanvasSize, flatten, genSize, hasAlpha, imageCost, layerAt, loadImage, makeCanvas, makeLayer, newId, rasterizeLayer, renderText, resizeFrame,
-  toCanvasSize, undoPixels, upscaleCost, withNewPixels, UPSCALE_TIERS,
+  fitCanvasSize, flatten, genSize, hasAlpha, imageCost, layerAt, loadImage, makeCanvas, makeLayer, newId, rasterizeLayer, placeInCanvas, renderText, resizeFrame,
+  toCanvasSize, undoPixels, upscaleCost, withNewPixels, IDEOGRAM_SPLIT_ESTIMATE, UPSCALE_TIERS,
   type CanvasDoc, type Frame, type Layer, type LayerProviderId, type ProviderCaps, type TextProps, type UpscaleTier,
 } from '../lib/layers-doc'
 
@@ -79,6 +80,35 @@ const splitList = (text: string) => text.split(/[\n,;]+/).map((s) => s.trim()).f
 const splitLines = (text: string) => text.split('\n').map((s) => s.trim()).filter(Boolean)
 const baseName = (name: string, fallback: string) => name.replace(/\.[a-z0-9]+$/i, '') || fallback
 const blankDoc = (): CanvasDoc => ({ id: newId(), name: 'Sin título', frames: [] })
+/** A background (opaque) layer stays put unless it is unlocked: a drag over it moves the viewport */
+const layerLocked = (layer: Layer) => layer.locked ?? layer.opaque
+const HISTORY_STEPS = 20
+/** Changes closer together than this are one undo step (a drag, a burst of typing) */
+const HISTORY_GAP = 600
+
+// These outlive the page: the user can leave Canvas while a save or a generation is in flight
+/** Saves run one after another, and a project is never read while one is being written */
+let saveQueue: Promise<void> = Promise.resolve()
+type TaskResult = { assetId?: string | null; error?: string }
+/** Playground tasks whose picture belongs in a waiting viewport: task id → its canvas and placeholder */
+const waitingTasks = new Map<string, { docId: string; frame: Frame }>()
+/** Results that arrived before their task id was known, or while their canvas was not on screen */
+const earlyResults = new Map<string, TaskResult>()
+/** Generations started whose task id is not known yet */
+let launching = 0
+let deliver: ((taskId: string, result: TaskResult) => void) | null = null
+let listening = false
+function routeResult(taskId: string, result: TaskResult) {
+  if (deliver) { deliver(taskId, result); return }
+  if (waitingTasks.has(taskId) || launching > 0) earlyResults.set(taskId, result)
+}
+function listenForTasks(api: any) {
+  if (listening || !api?.on) return
+  listening = true
+  // Every provider's queue is also announced on the openfield channel
+  api.on('openfield:task:completed', (p: any) => { if (p?.taskId) routeResult(p.taskId, { assetId: p.assetId }) })
+  api.on('openfield:task:failed', (p: any) => { if (p?.taskId) routeResult(p.taskId, { error: p.error || 'La generación falló.' }) })
+}
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -183,6 +213,11 @@ export function CanvasPage() {
   const [picker, setPicker] = useState<null | 'frame' | 'layer'>(null)
   const [ctxMenu, setCtxMenu] = useState<null | { frameId: string; layerId: string | null; x: number; y: number }>(null)
   const [saveState, setSaveState] = useState<'saved' | 'pending' | 'saving'>('saved')
+  const [confirmDelete, setConfirmDelete] = useState<null | { id: string; name: string }>(null)
+  /** Bumped when the undo stacks change, so the buttons follow them */
+  const [, setHistoryRev] = useState(0)
+  /** Bumped when waiting viewports were put back on a reopened canvas */
+  const [restored, setRestored] = useState(0)
 
   // Composer
   const [prompt, setPrompt] = useState('')
@@ -192,13 +227,14 @@ export function CanvasPage() {
   const [newTransparent, setNewTransparent] = useState(true)
   const [initialModel] = useState(() => localStorage.getItem(MODEL_KEY) || MODEL_OF[(localStorage.getItem(PROVIDER_KEY) as LayerProviderId) || 'fal'] || MODEL_OF.fal)
   const [decomposeCount, setDecomposeCount] = useState(4)
+  const [ideogramSplit, setIdeogramSplit] = useState(false)
   const [maskMode, setMaskMode] = useState(false)
   const [brush, setBrush] = useState(80)
   const [maskRev, setMaskRev] = useState(0)
 
   const stageRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const pan = useRef<{ sx: number; sy: number; x: number; y: number } | null>(null)
+  const pan = useRef<{ sx: number; sy: number; x: number; y: number; moved: boolean; deselect: boolean } | null>(null)
   const spaceDown = useRef(false)
   const maskRef = useRef<HTMLCanvasElement | null>(null)
   const fileFrameRef = useRef<HTMLInputElement>(null)
@@ -208,12 +244,18 @@ export function CanvasPage() {
   docRef.current = doc
   const projectsRef = useRef(projects)
   projectsRef.current = projects
-  /** Playground tasks whose picture belongs in a waiting viewport: task id → viewport id */
-  const waiting = useRef(new Map<string, string>())
-  /** Results that arrived before their task id was known here */
-  const early = useRef(new Map<string, { assetId?: string | null; error?: string }>())
+  const saveStateRef = useRef(saveState)
+  saveStateRef.current = saveState
+  const mounted = useRef(true)
+  /** Earlier and undone states of the document. Bitmaps are never changed in place, so a state is only references */
+  const past = useRef<CanvasDoc[]>([])
+  const future = useRef<CanvasDoc[]>([])
+  const lastRecord = useRef(0)
+  /** A drag in progress is one undo step however long it takes: 'open' until its first change is recorded */
+  const gesture = useRef<null | 'open' | 'recorded'>(null)
 
   const cap = caps.find((c) => c.id === provider)
+  const withIdeogram = ideogramSplit && !!cap?.ideogramSplit
   const frame = doc.frames.find((f) => f.id === frameId) || null
   const pickedLayer = frame?.layers.find((l) => l.id === layerId) || null
   /** The layer a model operation works on: the picked one, or a single-layer viewport's only layer */
@@ -259,14 +301,18 @@ export function CanvasPage() {
   const openProject = useCallback(async (id: string) => {
     setBusy('Abriendo proyecto…')
     try {
+      await saveQueue
       const { project, pixels } = await api.layers.loadProject(id)
-      // A document saved by the old Layers editor is one viewport the size of its canvas
-      const storedFrames: any[] = project.frames?.length ? project.frames : [{ id: newId(), name: project.name, x: 0, y: 0, width: project.width, height: project.height }]
+      // A document saved by the old Layers editor is one viewport the size of its canvas.
+      // A Canvas document can have no viewports at all: it must not be read as an old one.
+      const isCanvas = project.kind === 'canvas' || Array.isArray(project.frames)
+      const storedFrames: any[] = isCanvas ? (project.frames || [])
+        : project.width > 0 && project.height > 0 ? [{ id: newId(), name: project.name, x: 0, y: 0, width: project.width, height: project.height }] : []
       const frames: Frame[] = []
       for (const f of storedFrames) {
         const layers: Layer[] = []
         for (const stored of project.layers) {
-          if (project.frames?.length && stored.frame !== f.id) continue
+          if (isCanvas && stored.frame !== f.id) continue
           const { frame: _frame, ...rest } = stored
           const canvas = await bytesToCanvas(pixels[stored.id], f.width, f.height)
           layers.push({ ...rest, opaque: !!stored.opaque, canvas, history: [], dirty: false })
@@ -278,6 +324,7 @@ export function CanvasPage() {
       setPanelFor(null)
       setSaveState('saved')
       setMenu(null)
+      setMode('gen')
       localStorage.setItem(lastKey(wsRef.current), project.id)
     } catch (err) {
       toast.error(`No se pudo abrir el proyecto: ${cleanError(err)}`)
@@ -289,20 +336,75 @@ export function CanvasPage() {
 
   useEffect(() => {
     void refreshProjects()
-    const last = localStorage.getItem(lastKey(workspaceId))
-    // An image sent from the library goes on a fresh canvas rather than into the last project
-    if (last && !useAppStore.getState().layersAsset) { void openProject(last); return }
-    // Another workspace's canvas does not follow the user here
-    const open = docRef.current
-    if (open.workspaceId && open.workspaceId !== workspaceId) { setDoc(blankDoc()); select(null); setPanelFor(null); setSaveState('saved') }
+    let cancelled = false
+    void (async () => {
+      // Changes made in the workspace being left are saved before its canvas is replaced
+      if (saveStateRef.current === 'pending') await saveRef.current()
+      if (cancelled) return
+      const last = localStorage.getItem(lastKey(workspaceId))
+      // An image sent from the library goes on a fresh canvas rather than into the last project
+      if (last && !useAppStore.getState().layersAsset) { void openProject(last); return }
+      // Another workspace's canvas does not follow the user here
+      const open = docRef.current
+      if (open.workspaceId && open.workspaceId !== workspaceId) { setDoc(blankDoc()); select(null); setPanelFor(null); setSaveState('saved') }
+    })()
+    return () => { cancelled = true }
   }, [refreshProjects, openProject, workspaceId, select])
 
   // ─── Document changes and autosave ─────────────────────────────────────────
 
-  const change = useCallback((fn: (d: CanvasDoc) => CanvasDoc) => {
-    setDoc(fn)
+  /** `record: false` keeps a change out of the undo history (a viewport waiting for its picture) */
+  const change = useCallback((fn: (d: CanvasDoc) => CanvasDoc, record = true) => {
+    if (record) {
+      const now = Date.now()
+      const held = drag.current ? gesture.current : null
+      if (held ? held === 'open' : now - lastRecord.current > HISTORY_GAP) {
+        if (held) gesture.current = 'recorded'
+        past.current = [...past.current, docRef.current].slice(-HISTORY_STEPS)
+        future.current = []
+        setHistoryRev((v) => v + 1)
+      }
+      lastRecord.current = now
+    }
+    // A document belongs to the workspace it was first changed in
+    setDoc((d) => {
+      const next = fn(d)
+      return next.workspaceId || !wsRef.current ? next : { ...next, workspaceId: wsRef.current }
+    })
     setSaveState('pending')
   }, [])
+
+  /** Steps the document back or forward. Viewports still waiting for their picture stay as they are. */
+  const travel = useCallback((dir: 'undo' | 'redo') => {
+    const from = dir === 'undo' ? past : future
+    const to = dir === 'undo' ? future : past
+    const snap = from.current[from.current.length - 1]
+    if (!snap) return
+    const cur = docRef.current
+    from.current = from.current.slice(0, -1)
+    to.current = [...to.current, cur].slice(-HISTORY_STEPS)
+    // A layer whose bitmap is not the one on disk must be written again
+    const live = new Map(cur.frames.flatMap((f) => f.layers).map((l) => [l.id, l]))
+    const frames = snap.frames.filter((f) => !f.pending).map((f) => ({
+      ...f,
+      layers: f.layers.map((l) => { const now = live.get(l.id); return { ...l, dirty: !(now && now.canvas === l.canvas && !now.dirty) } }),
+    }))
+    const waitingNow = cur.frames.filter((f) => f.pending && !frames.some((x) => x.id === f.id))
+    setDoc({ ...snap, id: cur.id, workspaceId: cur.workspaceId, frames: [...frames, ...waitingNow] })
+    setSaveState('pending')
+    lastRecord.current = 0
+    setHistoryRev((v) => v + 1)
+    clearMask()
+    setMaskMode(false)
+  }, [clearMask])
+
+  // Another document starts with an empty history
+  useEffect(() => {
+    past.current = []
+    future.current = []
+    lastRecord.current = 0
+    setHistoryRev((v) => v + 1)
+  }, [doc.id])
 
   const patchFrame = useCallback((id: string, patch: Partial<Frame> | ((f: Frame) => Frame)) => {
     change((d) => ({ ...d, frames: d.frames.map((f) => (f.id === id ? (typeof patch === 'function' ? patch(f) : { ...f, ...patch }) : f)) }))
@@ -312,22 +414,23 @@ export function CanvasPage() {
     patchFrame(fid, (f) => ({ ...f, layers: f.layers.map((l) => (l.id === id ? (typeof patch === 'function' ? patch(l) : { ...l, ...patch }) : l)) }))
   }, [patchFrame])
 
-  const save = useCallback(async () => {
+  const writeDoc = useCallback(async () => {
     const d = docRef.current
     // An untouched empty canvas is not worth a project on disk
     if (!d.frames.length && !projectsRef.current.some((p) => p.id === d.id)) { setSaveState('saved'); return }
     setSaveState('saving')
     try {
+      const ws = d.workspaceId || wsRef.current
       const frames = d.frames.filter((f) => !f.pending)
       const pixels: Record<string, Uint8Array> = {}
       for (const f of frames) for (const layer of f.layers) if (layer.dirty) pixels[layer.id] = await canvasToBytes(layer.canvas)
       const stored = {
-        id: d.id, name: d.name, kind: 'canvas', workspaceId: d.workspaceId || wsRef.current || undefined, width: frames[0]?.width || 0, height: frames[0]?.height || 0, provider,
+        id: d.id, name: d.name, kind: 'canvas', workspaceId: ws || undefined, width: frames[0]?.width || 0, height: frames[0]?.height || 0, provider,
         frames: frames.map(({ id, name, x, y, width, height, prompt }) => ({ id, name, x, y, width, height, prompt })),
-        layers: frames.flatMap((f) => f.layers.map(({ id, name, visible, opacity, x, y, scale, opaque, prompt, text }) => ({ id, name, visible, opacity, x, y, scale, opaque, prompt, text, frame: f.id }))),
+        layers: frames.flatMap((f) => f.layers.map(({ id, name, visible, opacity, x, y, scale, opaque, locked, prompt, text }) => ({ id, name, visible, opacity, x, y, scale, opaque, locked, prompt, text, frame: f.id }))),
       }
       await api.layers.saveProject(stored, pixels)
-      localStorage.setItem(lastKey(wsRef.current), d.id)
+      localStorage.setItem(lastKey(ws), d.id)
       // Clear the flag only on layers whose pixels did not change again while saving
       const savedCanvas = new Map(frames.flatMap((f) => f.layers).filter((l) => pixels[l.id]).map((l) => [l.id, l.canvas]))
       setDoc((cur) => (cur.id === d.id
@@ -341,11 +444,32 @@ export function CanvasPage() {
     }
   }, [api, provider, refreshProjects])
 
+  const save = useCallback(() => {
+    saveQueue = saveQueue.then(writeDoc)
+    return saveQueue
+  }, [writeDoc])
+  const saveRef = useRef(save)
+  saveRef.current = save
+
+  // Leaving the page inside the autosave delay must not lose the last changes
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (saveStateRef.current === 'pending') void saveRef.current()
+    }
+  }, [])
+
   useEffect(() => {
     if (saveState !== 'pending') return
     const timer = setTimeout(() => { void save() }, 1500)
     return () => clearTimeout(timer)
   }, [saveState, doc, save])
+
+  const travelRef = useRef(travel)
+  travelRef.current = travel
+  const busyRef = useRef(false)
+  busyRef.current = !!busy
 
   // ─── Infinite canvas: pan and zoom ──────────────────────────────────────────
 
@@ -407,6 +531,12 @@ export function CanvasPage() {
     const down = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !typing(e.target)) { spaceDown.current = true; e.preventDefault() }
       if (e.key === 'Escape') { setCtxMenu(null); setMenu(null) }
+      // Text fields keep their own undo
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing(e.target) && !busyRef.current) {
+        const key = e.key.toLowerCase()
+        if (key === 'z') { e.preventDefault(); travelRef.current(e.shiftKey ? 'redo' : 'undo') }
+        else if (key === 'y') { e.preventDefault(); travelRef.current('redo') }
+      }
     }
     const up = (e: KeyboardEvent) => { if (e.code === 'Space') spaceDown.current = false }
     window.addEventListener('keydown', down)
@@ -416,14 +546,21 @@ export function CanvasPage() {
 
   const onStageDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return
-    if (e.button === 0 && !spaceDown.current && !maskMode) select(null)
     ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
-    pan.current = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y }
+    pan.current = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y, moved: false, deselect: e.button === 0 && !spaceDown.current && !maskMode }
   }
   const onStageMove = (e: React.PointerEvent) => {
     const start = pan.current
     if (!start) return
+    if (!start.moved && Math.abs(e.clientX - start.sx) + Math.abs(e.clientY - start.sy) < 4) return
+    start.moved = true
     setView((v) => ({ ...v, x: start.x + e.clientX - start.sx, y: start.y + e.clientY - start.sy }))
+  }
+  // A click on the empty canvas clears the selection; dragging it only moves the view
+  const onStageUp = () => {
+    const start = pan.current
+    pan.current = null
+    if (start?.deselect && !start.moved) select(null)
   }
 
   // ─── Pointer work on a viewport ────────────────────────────────────────────
@@ -463,13 +600,15 @@ export function CanvasPage() {
       paint(f, p.x, p.y)
       return
     }
-    // In a layered viewport a drag moves the layer under the pointer; otherwise it moves the viewport
-    const hit = f.layers.length > 1 && !locked ? layerAt(f, p.x, p.y) : null
-    if (hit) {
+    gesture.current = 'open'
+    // In a layered viewport a drag moves the layer under the pointer. A locked layer (a background)
+    // is only selected: the drag moves the viewport, as it does where there is no layer.
+    const hit = f.layers.length > 1 ? layerAt(f, p.x, p.y) : null
+    if (hit && !locked && !layerLocked(hit)) {
       select(f.id, hit.id)
       drag.current = { kind: 'layer', frameId: f.id, id: hit.id, el, startX: p.x, startY: p.y, x: hit.x, y: hit.y }
     } else {
-      select(f.id)
+      select(f.id, hit ? hit.id : null)
       drag.current = { kind: 'frame', id: f.id, sx: e.clientX, sy: e.clientY, x: f.x, y: f.y }
     }
   }
@@ -479,6 +618,7 @@ export function CanvasPage() {
     e.stopPropagation()
     ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
     if (f.id !== frameId) select(f.id)
+    gesture.current = 'open'
     drag.current = { kind: 'frame', id: f.id, sx: e.clientX, sy: e.clientY, x: f.x, y: f.y }
   }
 
@@ -498,7 +638,7 @@ export function CanvasPage() {
     }
     patchLayer(d.frameId, d.id, { x: Math.round(d.x + p.x - d.startX), y: Math.round(d.y + p.y - d.startY) })
   }
-  const endDrag = () => { drag.current = null }
+  const endDrag = () => { drag.current = null; gesture.current = null; lastRecord.current = 0 }
 
   // ─── Adding viewports and layers ───────────────────────────────────────────
 
@@ -590,7 +730,11 @@ export function CanvasPage() {
     try {
       const result = await api.layers.run({ provider, width: size.width, height: size.height, ...req })
       const canvases: HTMLCanvasElement[] = []
-      for (const img of result.images) canvases.push(toCanvasSize(await loadImage(`data:${img.mime};base64,${img.base64}`), size.width, size.height))
+      for (const [i, img] of result.images.entries()) {
+        const picture = await loadImage(`data:${img.mime};base64,${img.base64}`)
+        const at = result.placements?.[i]
+        canvases.push(at ? placeInCanvas(picture, at, size.width, size.height) : toCanvasSize(picture, size.width, size.height))
+      }
       return { canvases, labels: (result.labels || []) as string[], cost: result.estimatedCost as number }
     } catch (err) {
       toast.error(cleanError(err))
@@ -603,12 +747,17 @@ export function CanvasPage() {
   const layerImage = (layer: Layer, f: Frame) => ({ base64: canvasToBase64(rasterizeLayer(layer, f)), mime: 'image/png' })
 
   /** A finished (or failed) Playground task: its picture fills the viewport that was waiting for it */
-  const settle = useCallback(async (taskId: string, result: { assetId?: string | null; error?: string }) => {
-    const id = waiting.current.get(taskId)
-    if (!id) { early.current.set(taskId, result); return }
-    waiting.current.delete(taskId)
+  const settle = useCallback(async (taskId: string, result: TaskResult) => {
+    const entry = waitingTasks.get(taskId)
+    if (!entry) { if (launching > 0) earlyResults.set(taskId, result); return }
+    const id = entry.frame.id
+    // Its canvas is not on screen (page left, another project open): the result waits for it
+    const here = mounted.current && docRef.current.id === entry.docId && docRef.current.frames.some((f) => f.id === id)
+    if (!here) { earlyResults.set(taskId, result); return }
+    waitingTasks.delete(taskId)
+    earlyResults.delete(taskId)
     const drop = (why: string) => {
-      change((d) => ({ ...d, frames: d.frames.filter((f) => f.id !== id) }))
+      change((d) => ({ ...d, frames: d.frames.filter((f) => f.id !== id) }), false)
       toast.error(why)
     }
     if (result.error || !result.assetId) { drop(result.error ? cleanError(result.error) : 'La generación terminó sin imagen.'); return }
@@ -619,16 +768,44 @@ export function CanvasPage() {
       // The viewport takes the picture's real size: the placeholder was only an estimate
       const size = fitCanvasSize(img.naturalWidth, img.naturalHeight)
       const canvas = toCanvasSize(img, size.width, size.height)
+      lastRecord.current = 0
       patchFrame(id, (f) => ({ ...f, ...size, pending: false, layers: [makeLayer(canvas, 'Imagen', { opaque: true, prompt: f.prompt })] }))
     } catch (err) { drop(cleanError(err)) }
   }, [api, change, patchFrame])
 
   useEffect(() => {
-    // Every provider's queue is also announced on the openfield channel
-    const done = api.on?.('openfield:task:completed', (p: any) => { if (p?.taskId) void settle(p.taskId, { assetId: p.assetId }) })
-    const failed = api.on?.('openfield:task:failed', (p: any) => { if (p?.taskId) void settle(p.taskId, { error: p.error || 'La generación falló.' }) })
-    return () => { done?.(); failed?.() }
+    listenForTasks(api)
+    deliver = (taskId, result) => { void settle(taskId, result) }
+    return () => { deliver = null }
   }, [api, settle])
+
+  // A canvas reopened while its generations were still running gets their viewports back
+  useEffect(() => {
+    const back: Frame[] = []
+    for (const [taskId, entry] of waitingTasks) {
+      if (entry.docId !== doc.id || docRef.current.frames.some((f) => f.id === entry.frame.id)) continue
+      const result = earlyResults.get(taskId)
+      if (result && (result.error || !result.assetId)) {
+        waitingTasks.delete(taskId)
+        earlyResults.delete(taskId)
+        toast.error(result.error ? cleanError(result.error) : 'La generación terminó sin imagen.')
+        continue
+      }
+      back.push(entry.frame)
+    }
+    if (!back.length) return
+    setDoc((d) => ({ ...d, frames: [...d.frames, ...back.filter((b) => !d.frames.some((f) => f.id === b.id))] }))
+    setRestored((v) => v + 1)
+  }, [doc.id])
+
+  // Once they are back on the canvas, the pictures that arrived meanwhile are placed
+  useEffect(() => {
+    if (!restored) return
+    for (const [taskId, entry] of waitingTasks) {
+      const result = earlyResults.get(taskId)
+      if (result && entry.docId === docRef.current.id) void settle(taskId, result)
+    }
+  }, [restored, settle])
 
   /** A new viewport from any Playground model: the task runs in that model's queue and lands in the library too */
   const generateFrame = useCallback(async (params: any) => {
@@ -637,8 +814,10 @@ export function CanvasPage() {
     const tier = /4k/i.test(params.resolution || '') ? '4K' : /2k/i.test(params.resolution || '') ? '2K' : '1K'
     const size = genSize(/^\d+:\d+$/.test(params.aspectRatio || '') ? params.aspectRatio : '1:1', tier)
     const placeholder: Frame = { id, name: text.slice(0, 40) || 'Imagen', ...nextSpot(frameId ? frameOf(frameId) : null), ...size, layers: [], prompt: text, pending: true }
-    change((d) => ({ ...d, frames: [...d.frames, placeholder] }))
+    const docId = docRef.current.id
+    change((d) => ({ ...d, frames: [...d.frames, placeholder] }), false)
     select(id)
+    launching++
     try {
       // Same routing as the Playground (ImageGenPage.handleGenerate)
       const model: string = params.model || ''
@@ -655,12 +834,16 @@ export function CanvasPage() {
       else if (by === 'replicate' || model.startsWith('black-forest-labs/') || model.startsWith('ideogram-ai/')) taskId = await api.replicate.generate(params)
       else taskId = await api.openfield.generateImage(params)
       if (typeof taskId !== 'string' || !taskId) throw new Error('El proveedor no devolvió una tarea.')
-      waiting.current.set(taskId, id)
-      const arrived = early.current.get(taskId)
-      if (arrived) { early.current.delete(taskId); void settle(taskId, arrived) }
+      waitingTasks.set(taskId, { docId, frame: placeholder })
+      const arrived = earlyResults.get(taskId)
+      if (arrived) void settle(taskId, arrived)
     } catch (err) {
-      change((d) => ({ ...d, frames: d.frames.filter((f) => f.id !== id) }))
+      change((d) => ({ ...d, frames: d.frames.filter((f) => f.id !== id) }), false)
       toast.error(cleanError(err))
+    } finally {
+      launching--
+      // Results kept only in case they were ours
+      if (!launching) for (const key of [...earlyResults.keys()]) if (!waitingTasks.has(key)) earlyResults.delete(key)
     }
   }, [api, change, select, settle, frameId])
 
@@ -766,7 +949,8 @@ export function CanvasPage() {
   const decompose = useCallback(async (f: Frame, layer: Layer, text: string) => {
     const descriptions = splitLines(text)
     const out = await run('Convirtiendo en capas…', f, {
-      op: 'decompose', image: layerImage(layer, f), numLayers: decomposeCount, layerDescriptions: descriptions.length ? descriptions : undefined,
+      op: 'decompose', image: layerImage(layer, f),
+      ...(withIdeogram ? { splitModel: 'ideogram', prompt: text } : { numLayers: decomposeCount, layerDescriptions: descriptions.length ? descriptions : undefined }),
     })
     if (!out) return
     const made = out.canvases.map((c, i) => makeLayer(c, out.labels[i] || (i === 0 ? 'Fondo' : `Capa ${i}`), { opaque: i === 0 }))
@@ -781,7 +965,7 @@ export function CanvasPage() {
     setPanelFor(f.id)
     setMode('edit')
     toast.success(`${made.length} capas (${usd(out.cost)})`)
-  }, [run, patchFrame, select, decomposeCount])
+  }, [run, patchFrame, select, decomposeCount, withIdeogram])
 
   // ─── Layer and viewport actions ────────────────────────────────────────────
 
@@ -818,9 +1002,13 @@ export function CanvasPage() {
     select(f.id, copy.id)
   }
 
+  const undoToast = (text: string) => toast(text, { action: { label: 'Deshacer', onClick: () => travelRef.current('undo') } })
+
   const removeLayer = (fid: string, id: string) => {
+    lastRecord.current = 0
     patchFrame(fid, (f) => ({ ...f, layers: f.layers.filter((l) => l.id !== id) }))
     if (layerId === id) setLayerId(null)
+    undoToast('Capa borrada')
   }
 
   const duplicateFrame = (f: Frame) => {
@@ -830,9 +1018,13 @@ export function CanvasPage() {
   }
 
   const removeFrame = (id: string) => {
+    lastRecord.current = 0
     change((d) => ({ ...d, frames: d.frames.filter((f) => f.id !== id) }))
     if (frameId === id) select(null)
     if (panelFor === id) setPanelFor(null)
+    // Nothing left to edit: the composer goes back to generating
+    if (docRef.current.frames.every((f) => f.id === id)) setMode('gen')
+    undoToast('Viewport borrado')
   }
 
   /** Moves the layer so its visible content touches (or centres on) an edge of its viewport */
@@ -907,6 +1099,7 @@ export function CanvasPage() {
     setPanelFor(null)
     setSaveState('saved')
     setMenu(null)
+    setMode('gen')
     localStorage.removeItem(lastKey(wsRef.current))
   }
 
@@ -922,18 +1115,25 @@ export function CanvasPage() {
   useEffect(() => { if (mode !== 'edit' && maskMode) setMaskMode(false) }, [mode, maskMode])
 
   const modeAllowed = (m: Mode) => m === 'gen' || (!!frame && !frame.pending && (m === 'layer' || m === 'text' || (!!target && (m === 'edit' || (m === 'extract' ? !!cap?.extract : !!cap?.decompose)))))
-  const activeMode: Mode = modeAllowed(mode) ? mode : 'gen'
+  // The mode is only ever what the user chose. When the selection does not allow it, the composer
+  // waits and says what is missing instead of quietly running another (paid) operation.
+  const activeMode: Mode = mode
+  const modeReady = modeAllowed(mode)
+  const missing = modeReady ? '' : !frame ? 'Selecciona un viewport' : frame.pending ? 'Espera a que termine la generación' : !target && mode !== 'layer' && mode !== 'text' ? 'Elige una capa del viewport' : `${PROVIDER_NAMES[provider]} no ofrece esta función`
+  const composerOff = activeMode === 'gen' ? false : !modeReady || locked || (activeMode !== 'text' && noKey) || (activeMode === 'edit' && needsAlpha)
   const unit = frame ? imageCost(provider, frame.width, frame.height) : 0
   const extractCount = Math.max(1, Math.min(cap?.maxObjects || 10, splitList(prompt).length))
   const decomposeLines = splitLines(prompt).length
   const decomposeMin = cap?.decompose === 'native' ? 3 : 2
   const decomposeImages = decomposeLines >= decomposeMin ? decomposeLines : decomposeCount
-  const cost = activeMode === 'text' ? 0 : activeMode === 'extract' ? unit * extractCount : activeMode === 'decompose' ? unit * decomposeImages : unit
+  const cost = activeMode === 'text' ? 0 : activeMode === 'extract' ? unit * extractCount : activeMode === 'decompose' ? (withIdeogram ? IDEOGRAM_SPLIT_ESTIMATE : unit * decomposeImages) : unit
   const withSelection = activeMode === 'gen' && useSelection && !!frame && frame.layers.length > 0
 
   const onCompose = (params: any) => {
     const text = String(params.prompt || '').trim()
     const own: Reference[] = (params.imageRefs || []).filter((r: any) => r.base64).map(({ base64, mime }: Reference) => ({ base64, mime }))
+    if (!modeReady) { toast.error(missing); return }
+    if (activeMode !== 'gen' && (locked || !frame)) return
     setPrompt('')
     if (activeMode === 'gen') {
       // Generations run in the Playground's queues, so they do not wait for layer work
@@ -959,11 +1159,13 @@ export function CanvasPage() {
     else void decompose(frame, target, text)
   }
 
-  const placeholder = activeMode === 'gen' ? (withSelection ? `Imagen nueva a partir de «${frame?.name}»: la misma escena de noche` : 'Describe la imagen: un globo aerostático rojo sobre un valle, al amanecer')
+  const placeholder = !modeReady ? `${MODES.find((m) => m.id === mode)?.label}: ${missing.toLowerCase()}`
+    : activeMode === 'gen' ? (withSelection ? `Imagen nueva a partir de «${frame?.name}»: la misma escena de noche` : 'Describe la imagen: un globo aerostático rojo sobre un valle, al amanecer')
     : activeMode === 'layer' ? 'Describe la capa nueva: un logo circular dorado'
       : activeMode === 'text' ? 'Escribe el texto y presiona Enter (Shift+Enter para otra línea)'
         : activeMode === 'edit' ? (maskMode ? 'Pinta la zona en el viewport y describe el cambio' : `Qué cambiar en «${target?.name}»: cambia el color de la chaqueta a rojo`)
           : activeMode === 'extract' ? 'Objetos a extraer, separados por comas: la silla, el perro, la lámpara'
+            : withIdeogram ? 'Opcional: qué separar. Vacío: Ideogram separa cada objeto que encuentre'
             : `${cap?.decompose === 'native' ? 'Opcional: una' : 'Una'} capa por línea (Shift+Enter), primero el fondo`
   const chip = (on: boolean) => `flex items-center gap-1.5 h-7 px-2.5 rounded-pill text-[11px] font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${on ? 'bg-accent-600 text-on-accent border-accent-600' : 'bg-surface-900/90 hover:bg-surface-800/90 text-surface-300 hover:text-surface-100 border-surface-700/80'}`
   const menuItem = 'w-full flex items-center gap-2 px-2.5 py-1 rounded-lg text-left text-ink-muted hover:bg-surface-800 hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent'
@@ -986,7 +1188,12 @@ export function CanvasPage() {
   const panelLeftSide = panelFrame ? view.x + panelFrame.x * view.k - PANEL_W - 12 : 0
   const panelLeft = panelRight + PANEL_W <= stageW - 12 ? Math.max(12, panelRight) : panelLeftSide >= 12 ? panelLeftSide : stageW - PANEL_W - 12
   const panelY = panelFrame ? Math.max(64, Math.min(view.y + panelFrame.y * view.k, 260)) : 64
-  const startMode = (f: Frame, m: Mode) => { if (f.id !== frameId) select(f.id); setMode(m) }
+  const startMode = (f: Frame, m: Mode) => {
+    if (f.id !== frameId) select(f.id)
+    setMode(m)
+    // These work on one layer: with several and none chosen, the list opens to pick one
+    if (f.layers.length > 1 && !(f.id === frameId && pickedLayer)) setPanelFor(f.id)
+  }
 
   return (
     <div className="h-full relative overflow-hidden bg-surface-950">
@@ -994,13 +1201,23 @@ export function CanvasPage() {
       <input ref={fileLayerRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { void onFile(e.target.files?.[0], 'layer'); e.target.value = '' }} />
       {picker && <ImageLibraryPicker onSelect={onPick} onClose={() => setPicker(null)} allowVideo={false} multiple={false} />}
       {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(null)} aria-hidden="true" />}
+      {confirmDelete && (
+        <ConfirmDialog
+          title={`¿Borrar «${confirmDelete.name}»?`}
+          description="Se borran el proyecto y todas sus capas. No se puede deshacer. Las imágenes guardadas en la biblioteca no se tocan."
+          confirmLabel="Borrar proyecto"
+          danger
+          onConfirm={() => { void deleteProject(confirmDelete.id) }}
+          onClose={() => setConfirmDelete(null)}
+        />
+      )}
 
       {/* Infinite canvas */}
       <div
         ref={stageRef}
         onPointerDown={onStageDown}
         onPointerMove={onStageMove}
-        onPointerUp={() => { pan.current = null }}
+        onPointerUp={onStageUp}
         onPointerCancel={() => { pan.current = null }}
         onAuxClick={(e) => e.preventDefault()}
         onContextMenu={(e) => e.preventDefault()}
@@ -1115,6 +1332,10 @@ export function CanvasPage() {
         <span className="text-xs text-ink-subtle shrink-0 flex items-center gap-1">
           {saveState === 'saved' ? <><Save size={11} /> Guardado</> : saveState === 'saving' ? <><Loader size={11} className="animate-spin" /> Guardando…</> : 'Sin guardar'}
         </span>
+        <span className="flex items-center shrink-0 -mr-2">
+          <button className="btn-icon disabled:opacity-30" aria-label="Deshacer" title="Deshacer (Ctrl+Z)" disabled={locked || !past.current.length} onClick={() => travel('undo')}><Undo2 size={13} /></button>
+          <button className="btn-icon disabled:opacity-30" aria-label="Rehacer" title="Rehacer (Ctrl+Shift+Z)" disabled={locked || !future.current.length} onClick={() => travel('redo')}><Redo2 size={13} /></button>
+        </span>
       </div>
 
       {/* Add, projects and export */}
@@ -1138,7 +1359,7 @@ export function CanvasPage() {
               {projects.filter((p) => p.id !== doc.id && (!p.workspaceId || p.workspaceId === workspaceId)).map((p) => (
                 <div key={p.id} className="flex items-center rounded-lg hover:bg-surface-800">
                   <button className="flex-1 min-w-0 text-left px-3 py-2 text-sm text-ink-muted hover:text-ink truncate" onClick={() => { void save().then(() => openProject(p.id)) }}>{p.name}</button>
-                  <button className="btn-icon mr-1" aria-label={`Borrar ${p.name}`} title="Borrar proyecto" onClick={() => deleteProject(p.id)}><Trash2 size={13} /></button>
+                  <button className="btn-icon mr-1" aria-label={`Borrar ${p.name}`} title="Borrar proyecto" onClick={() => { setMenu(null); setConfirmDelete({ id: p.id, name: p.name || 'Sin título' }) }}><Trash2 size={13} /></button>
                 </div>
               ))}
             </div>
@@ -1203,6 +1424,15 @@ export function CanvasPage() {
                       className={`flex-1 min-w-0 bg-transparent text-sm focus:outline-none ${layer.visible ? 'text-ink' : 'text-ink-subtle'}`}
                     />
                     {layer.text && <Type size={12} className="text-ink-subtle shrink-0" aria-label="Capa de texto" />}
+                    <button
+                      className={`shrink-0 hover:text-ink ${layerLocked(layer) ? 'text-ink-muted' : 'text-ink-subtle/50'}`}
+                      aria-pressed={layerLocked(layer)}
+                      aria-label={layerLocked(layer) ? 'Desbloquear capa' : 'Bloquear capa'}
+                      title={layerLocked(layer) ? 'Bloqueada: arrastrar no la mueve. Clic para desbloquear.' : 'Bloquear para que arrastrar no la mueva'}
+                      onClick={(e) => { e.stopPropagation(); patchLayer(panelFrame.id, layer.id, { locked: !layerLocked(layer) }) }}
+                    >
+                      {layerLocked(layer) ? <Lock size={12} /> : <LockOpen size={12} />}
+                    </button>
                   </div>
                 </li>
               )
@@ -1342,7 +1572,7 @@ export function CanvasPage() {
         floating
         mode="image"
         initialModel={initialModel}
-        disabled={activeMode === 'gen' ? false : locked || (activeMode !== 'text' && noKey) || (activeMode === 'edit' && needsAlpha)}
+        disabled={composerOff}
         onGenerate={onCompose}
         onPromptChange={setPrompt}
         host={{
@@ -1363,7 +1593,7 @@ export function CanvasPage() {
                   <button
                     key={id}
                     type="button"
-                    disabled={!allowed || locked}
+                    disabled={!allowed || (locked && id !== 'gen')}
                     title={why}
                     aria-pressed={activeMode === id}
                     onClick={() => setMode(id)}
@@ -1389,7 +1619,7 @@ export function CanvasPage() {
                   )}
                 </>
               )}
-              {activeMode !== 'gen' && activeMode !== 'text' && <span className="text-[11px] text-surface-400 whitespace-nowrap" title="Las capas siempre se trabajan con Nano Banana 3. Para cambiar de proveedor, elige ese Nano Banana 3 en la lista de modelos.">Nano Banana 3 · {PROVIDER_NAMES[provider]}</span>}
+              {activeMode !== 'gen' && activeMode !== 'text' && <span className="text-[11px] text-surface-400 whitespace-nowrap" title="Las capas siempre se trabajan con Nano Banana 3. Para cambiar de proveedor, elige ese Nano Banana 3 en la lista de modelos.">{activeMode === 'decompose' && withIdeogram ? 'Ideogram 4.6' : 'Nano Banana 3'} · {PROVIDER_NAMES[provider]}</span>}
               {activeMode !== 'gen' && frame && <span className="text-[11px] text-surface-400 truncate max-w-[160px]" title={target?.name || frame.name}>en «{(activeMode === 'layer' || activeMode === 'text' ? frame.name : target?.name) || frame.name}»</span>}
               {activeMode === 'layer' && (
                 <button className={chip(newTransparent && !!cap?.transparent)} disabled={!cap?.transparent || locked} title={cap?.transparent ? 'Elemento recortado, sin fondo. Apagado: imagen completa, se agrega como fondo.' : `${PROVIDER_NAMES[provider]} no genera transparencia`} onClick={() => setNewTransparent((v) => !v)}>
@@ -1410,7 +1640,12 @@ export function CanvasPage() {
                   {hasMask && <button className={chip(false)} onClick={clearMask}><X size={12} /> Borrar zona</button>}
                 </>
               )}
-              {activeMode === 'decompose' && cap?.decompose === 'native' && decomposeLines < 3 && (
+              {activeMode === 'decompose' && cap?.ideogramSplit && (
+                <button className={chip(withIdeogram)} disabled={locked} title="Separa con Ideogram 4.6 Layerize: decide cuántas capas hay y rellena el fondo. Cuesta $0,04 más $0,03 por capa" onClick={() => setIdeogramSplit((v) => !v)}>
+                  Ideogram Layerize
+                </button>
+              )}
+              {activeMode === 'decompose' && cap?.decompose === 'native' && !withIdeogram && decomposeLines < 3 && (
                 <label className="flex items-center gap-1.5 text-[11px] text-surface-400">
                   Capas
                   <select value={decomposeCount} onChange={(e) => setDecomposeCount(Number(e.target.value))} aria-label="Número de capas" className={selectClass}>
@@ -1418,7 +1653,9 @@ export function CanvasPage() {
                   </select>
                 </label>
               )}
-              {activeMode === 'text' ? (
+              {!modeReady ? (
+                <span className="text-[11px] text-amber-500 whitespace-nowrap">{missing}</span>
+              ) : activeMode === 'text' ? (
                 <span className="text-[11px] text-surface-400">Sin costo: es texto editable del canvas</span>
               ) : noKey ? (
                 <button className="text-[11px] text-amber-500 hover:underline" onClick={() => setPage('providers')}>Falta la API key de {PROVIDER_NAMES[provider]}</button>
