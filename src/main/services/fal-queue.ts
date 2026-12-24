@@ -4,6 +4,9 @@ import * as fs from 'fs/promises'
 import { getRawDb } from '../db'
 import { getActiveWorkspaceId, workspaceAssetSubDir, getTaskWorkspace } from './workspace-service'
 import { ensurePlayableVideo } from './asset-manager'
+import { resolveAssetFileForUpload } from './asset-file'
+import { getFFmpeg } from './ffmpeg'
+import { uploadToFal } from './voice-clone-service'
 import { attachTaskNotifications } from './task-notifications'
 import { redactPayload } from './payload-redact'
 import { persistMediaToAssets, hydratePayloadMedia } from './media-persist'
@@ -19,6 +22,20 @@ function falUrls(payload: any): FalRequestUrls {
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
+
+/** What a source video measures, for the endpoints whose input depends on it */
+interface SourceVideo {
+  /** Shorter side in pixels (1080 for a 1080p clip, in either orientation) */
+  shortSide?: number
+  seconds?: number
+}
+
+const isMireloSfx = (id: string) => id.startsWith('mirelo-ai/sfx2.1/')
+const FLUX_VIDEO_UPSCALE = 'blackforestlabs/flux-video-upscale'
+const FABRIC_2 = 'veed/fabric-2.0'
+
+/** Endpoints that refuse inline media (Fabric: 2,083-character URLs) or cap it (Mirelo: 8 MB) */
+const needsHostedMedia = (id: string) => isMireloSfx(id) || id === FLUX_VIDEO_UPSCALE || id === FABRIC_2
 
 function logRun(raw: any, taskId: string, step: string, message: string, payload?: any, level = 'info', workspaceId?: string) {
   try {
@@ -101,7 +118,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return id
   }
 
-  private buildInput(payload: any): Record<string, any> {
+  private buildInput(payload: any, source: SourceVideo = {}): Record<string, any> {
     const id = String(payload.model || '')
     const model = getFalModel(id)
     if (model?.type === 'image') {
@@ -112,8 +129,101 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       if (id === 'kandinsky/image-sr/v2') return this.buildKandinskyImageSrInput(payload)
       return this.buildImageInput(payload, model)
     }
+    if (isMireloSfx(id)) return this.buildMireloSfxInput(payload, source)
+    if (id === FLUX_VIDEO_UPSCALE) return this.buildFluxVideoUpscaleInput(payload, source)
+    if (id === FABRIC_2) return this.buildFabricInput(payload)
     if (model?.type === 'audio') return this.buildAudioInput(payload)
     return this.buildVideoInput(payload)
+  }
+
+  /** Size and length of the first reference video; empty when it cannot be read */
+  private async probeSourceVideo(payload: any): Promise<SourceVideo> {
+    const ref = payload.videoRefs?.[0]
+    if (!ref) return {}
+    const file = await resolveAssetFileForUpload(ref.assetId).catch(() => null)
+    const target = file?.path || ref.localPath || (/^https?:/.test(ref.url || '') ? ref.url : '')
+    if (!target) return { seconds: Number(ref.duration) || undefined }
+    try {
+      const info = await getFFmpeg().probe(target)
+      const video = info.streams.find(s => s.codecType === 'video')
+      return {
+        shortSide: video?.width && video?.height ? Math.min(video.width, video.height) : undefined,
+        seconds: video?.duration || info.duration || Number(ref.duration) || undefined,
+      }
+    } catch {
+      return { seconds: Number(ref.duration) || undefined }
+    }
+  }
+
+  /** Replaces every inline (data URI) media field of an input with a fal CDN URL */
+  private async hostInlineMedia(input: Record<string, any>): Promise<void> {
+    for (const [key, value] of Object.entries(input)) {
+      if (typeof value !== 'string' || !key.endsWith('_url')) continue
+      const m = /^data:([^;,]+);base64,/.exec(value)
+      if (!m) continue
+      const ext = m[1].split('/')[1].replace('jpeg', 'jpg').replace('mpeg', 'mp3').replace(/^x-/, '')
+      input[key] = await uploadToFal(Buffer.from(value.slice(m[0].length), 'base64'), m[1], `${key.replace('_url', '')}.${ext}`)
+    }
+  }
+
+  /**
+   * Mirelo SFX 2.1 (mirelo-ai/sfx2.1/*, each with a /mono variant): text-to-audio, video-to-audio
+   * (the soundtrack alone) and video-to-video (the clip with it). fal defaults to 2 samples and
+   * bills each, so one is asked for; for a video the length is always the clip's.
+   */
+  private buildMireloSfxInput(payload: any, source: SourceVideo): Record<string, any> {
+    const id = String(payload.model)
+    const prompt = String(payload.prompt || payload.text || '').trim()
+    if (prompt.length > 2000) throw new Error('Mirelo SFX 2.1 acepta hasta 2.000 caracteres en el prompt.')
+    const input: Record<string, any> = { num_samples: 1 }
+    const negative = String(payload.negativePrompt || '').trim()
+    if (negative) input.negative_prompt = negative
+    if (id.includes('/text-to-audio')) {
+      if (!prompt) throw new Error('Mirelo SFX 2.1 necesita un prompt.')
+      input.prompt = prompt
+      input.duration = Math.min(600, Math.max(0.1, Number(payload.duration) || 10))
+      return input
+    }
+    const { videos } = this.collectMedia(payload)
+    if (!videos[0]) throw new Error('Mirelo SFX 2.1 necesita un video de origen.')
+    if (source.seconds && source.seconds < 1) throw new Error('Mirelo SFX 2.1 necesita un video de al menos 1 segundo.')
+    input.video_url = videos[0]
+    if (prompt) input.text_prompt = prompt
+    input.preserve_speech = payload.preserveSpeech !== false
+    // fal clamps this to the clip, so the maximum is safe when the length is unknown
+    input.duration = Math.min(600, source.seconds || 600)
+    return input
+  }
+
+  /**
+   * FLUX Video Upscaler V2. fal takes a factor (precise 1.5–3, creative 1.5–5), not a target size, so
+   * it is worked out from the source: the "resolution" option is the target ("4K", "4K Creative").
+   */
+  private buildFluxVideoUpscaleInput(payload: any, source: SourceVideo): Record<string, any> {
+    const { videos } = this.collectMedia(payload)
+    if (!videos[0]) throw new Error('FLUX Video Upscaler requiere un video de origen (hasta 60 s y 50 MB).')
+    if (source.seconds && source.seconds > 60.5) throw new Error('FLUX Video Upscaler acepta videos de hasta 60 segundos.')
+    if (!source.shortSide) throw new Error('No se pudo leer el tamaño del video de origen para calcular el escalado.')
+    const option = String(payload.resolution || '1080p').toLowerCase()
+    const creative = option.includes('creative')
+    const target = option.startsWith('4k') ? 2160 : option.startsWith('2k') ? 1440 : 1080
+    const label = target === 2160 ? '4K' : target === 1440 ? '2K' : '1080p'
+    const factor = target / source.shortSide
+    if (factor < 1.5) throw new Error(`FLUX Video Upscaler escala al menos ×1,5: un video de ${source.shortSide}p no se puede llevar a ${label}. Elige una resolución mayor.`)
+    const max = creative ? 5 : 3
+    if (factor > max) throw new Error(`FLUX Video Upscaler (${creative ? 'Creative' : 'Precise'}) escala hasta ×${max}: un video de ${source.shortSide}p no llega a ${label}. Elige una resolución menor${creative ? '' : ' o Creative'}.`)
+    // No prompt: the button and the composer describe the clip, not how to upscale it
+    return { video_url: videos[0], upscale_factor: Math.round(factor * 1000) / 1000, creativity: creative ? 1 : 0 }
+  }
+
+  /** VEED Fabric 2.0: a portrait lip-synced to an audio track (up to 5 min); there is no prompt */
+  private buildFabricInput(payload: any): Record<string, any> {
+    const { images, audios, firstFrame } = this.collectMedia(payload)
+    const image = images[0] || firstFrame
+    if (!image) throw new Error('VEED Fabric 2.0 necesita una imagen del personaje.')
+    if (!audios[0]) throw new Error('VEED Fabric 2.0 necesita un audio.')
+    if (Number(payload.audioRefs?.[0]?.duration) > 300) throw new Error('VEED Fabric 2.0 acepta audios de hasta 5 minutos.')
+    return { image_url: image, audio_url: audios[0], resolution: '720p' }
   }
 
   private buildAudioInput(payload: any): Record<string, any> {
@@ -993,7 +1103,9 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
         if (!getFalModel(payload.model)) throw new Error(`Unknown fal.ai model: ${payload.model}`)
         // Retired ids and input-dependent variants run on their current endpoint
         payload.model = this.routeEndpoint(payload)
-        const input = this.buildInput(payload)
+        const measured = payload.model === FLUX_VIDEO_UPSCALE || payload.model.startsWith('mirelo-ai/sfx2.1/video-')
+        const input = this.buildInput(payload, measured ? await this.probeSourceVideo(payload) : undefined)
+        if (needsHostedMedia(payload.model)) await this.hostInlineMedia(input)
 
         logRun(raw, task.taskId, 'api-request', `Submitting request: model=${payload.model}, resolution=${payload.resolution || '2K'}, duration=${payload.duration || 5}`)
         const res = await this.apiClient.submitRequest(payload.model, input)
@@ -1059,7 +1171,8 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     }
 
     const assetId = crypto.randomUUID()
-    const remoteUrl = (result as FalVideoResult).video?.url || null
+    const video = (result as FalVideoResult).video
+    const remoteUrl = (Array.isArray(video) ? video[0] : video)?.url || null
 
     const updatePlaceholder = (fields: Record<string, any>) => {
       const placeholder = raw.prepare('SELECT id FROM assets WHERE task_id = ? ORDER BY created_at ASC LIMIT 1').get(task.taskId) as any
@@ -1211,7 +1324,9 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
       ...redactPayload(taskPayload),
       ...(stem ? { stem: stem.type || '', stemDescription: stem.description || '' } : {}),
     })
-    const audioData = stems[0]?.audio || result?.audio_url || result?.audio_file || result?.audio || result
+    // Mirelo SFX answers { audio: [file] }, one per sample (one is requested)
+    const audio = Array.isArray(result?.audio) ? result.audio[0] : result?.audio
+    const audioData = stems[0]?.audio || result?.audio_url || result?.audio_file || audio || result
     const remoteUrl = typeof audioData === 'string' ? audioData : (audioData?.url || null)
 
     if (!remoteUrl) {

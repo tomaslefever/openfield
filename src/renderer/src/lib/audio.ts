@@ -57,6 +57,10 @@ export const MODEL_NAMES: Record<string, string> = {
   'elevenlabs-music': 'ElevenLabs Music',
   'elevenlabs-music-v2-5': 'ElevenLabs Music v2.5',
   'elevenlabs:sfx': 'ElevenLabs SFX',
+  'mirelo-ai/sfx2.1/text-to-audio': 'Mirelo SFX 2.1',
+  'mirelo-ai/sfx2.1/text-to-audio/mono': 'Mirelo SFX 2.1 Mono',
+  'mirelo-ai/sfx2.1/video-to-audio': 'Mirelo SFX 2.1 · Video a audio',
+  'mirelo-ai/sfx2.1/video-to-audio/mono': 'Mirelo SFX 2.1 Mono · Video a audio',
   'suno/V6': 'Suno V6',
   'suno/V6_MINI': 'Suno V6 Mini',
   'suno/V6_WILD': 'Suno V6 Wild',
@@ -127,6 +131,7 @@ export function getAudioKind(asset: any): 'voice' | 'music' | null {
     model.includes('cassette') ||
     model.includes('sonilo') ||
     model.includes('lyria') ||
+    model.startsWith('mirelo-ai/') ||
     model === 'elevenlabs:sfx'
   ) {
     return 'music'
@@ -163,7 +168,7 @@ export function getAudioProvider(asset: any): ProviderId | null {
   // 3. Heuristic matching
   if (model.startsWith('piper:') || model.startsWith('kokoro:')) return 'local'
   if (model.startsWith('elevenlabs:') || model.startsWith('elevenlabs-')) return 'elevenlabs'
-  if (model.startsWith('fal-ai/')) return 'fal'
+  if (model.startsWith('fal-ai/') || model.startsWith('mirelo-ai/')) return 'fal'
   if (model.startsWith('machgen/')) return 'machgen'
   if (
     model.startsWith('google/') ||

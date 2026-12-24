@@ -17,6 +17,11 @@ export interface MediaInfo {
     width?: number;
     height?: number;
     fps?: number;
+    /** Exact frame rate as ffmpeg writes it, e.g. '24000/1001' */
+    frameRate?: string;
+    /** Length of this stream alone (the container's can be longer) */
+    duration?: number;
+    frames?: number;
     bitrate?: number;
     sampleRate?: number;
     channels?: number;
@@ -91,6 +96,9 @@ constructor(ffmpegPath?: string) {
               width: s.width,
               height: s.height,
               fps: parseFloat(s.r_frame_rate?.split('/')[0]) / parseFloat(s.r_frame_rate?.split('/')[1]) || undefined,
+              frameRate: s.r_frame_rate,
+              duration: parseFloat(s.duration) || undefined,
+              frames: parseInt(s.nb_frames, 10) || undefined,
               bitrate: parseInt(s.bit_rate || '0', 10),
               sampleRate: parseInt(s.sample_rate || '0', 10),
               channels: s.channels,

@@ -909,6 +909,66 @@ export function getGenerationTools(): McpTool[] {
       },
     },
     {
+      name: 'sfx_generate',
+      title: 'Generate sound effects (Mirelo SFX 2.1)',
+      description: 'Sound effects and ambience with Mirelo SFX 2.1 on fal.ai, into the library. Modes: text_to_audio (from a prompt), video_to_audio (a soundtrack that follows the events and timing of a video, as an audio asset; best for the Timeline) and video_to_video (the same video back with that soundtrack). For a video the prompt is optional: name off-screen sounds or an ambience bed the picture does not show. Not for music or speech. $0.020 per second of sound in stereo, $0.015 in mono, per variant; estimate_only: true returns the cost without generating.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['text_to_audio', 'video_to_audio', 'video_to_video'], description: 'Default text_to_audio' },
+          prompt: { type: 'string', description: 'Up to 2,000 characters. Required for text_to_audio' },
+          negative_prompt: { type: 'string', description: 'Sounds to keep out, comma separated (e.g. "music, voices")' },
+          video_asset_id: { type: 'string', description: 'Source video (at least 1 s; the first 600 s get sound), for the video modes' },
+          duration: { type: 'number', minimum: 0.1, description: 'text_to_audio: seconds, up to 600. Default 10. With a video the length is the video\'s' },
+          preserve_speech: { type: 'boolean', description: 'Video modes: keep the speech of the source video. Default true; false returns effects only' },
+          mono: { type: 'boolean', description: 'Mono instead of stereo (cheaper). Default false' },
+          count: { type: 'number', minimum: 1, description: 'Variants to queue, 1–4, each billed. Default 1' },
+          estimate_only: { type: 'boolean', description: 'Only return the estimated cost; nothing is generated or charged' },
+        },
+        additionalProperties: false,
+      },
+      annotations: GENERATE,
+      handler: async (args) => {
+        const mode = str(args.mode, 'text_to_audio')
+        const endpoint = ({ text_to_audio: 'text-to-audio', video_to_audio: 'video-to-audio', video_to_video: 'video-to-video' } as Record<string, string>)[mode]
+        if (!endpoint) throw new ToolInputError(`Unknown mode '${mode}'`)
+        const prompt = str(args.prompt, '').trim()
+        if (prompt.length > 2000) throw new ToolInputError('prompt takes at most 2,000 characters')
+        const count = Math.floor(num(args.count, 1))
+        if (count < 1 || count > 4) throw new ToolInputError('count must be between 1 and 4')
+        const mono = args.mono === true
+        const type = mode === 'video_to_video' ? 'video' : 'audio'
+        const payload: any = { model: `mirelo-ai/sfx2.1/${endpoint}${mono ? '/mono' : ''}`, prompt }
+        // The audio library files effects with music, like the ElevenLabs ones (never as a voice)
+        if (type === 'audio') payload.kind = 'music'
+        if (args.negative_prompt) payload.negativePrompt = str(args.negative_prompt)
+        let seconds: number | null
+        if (mode === 'text_to_audio') {
+          if (!prompt) throw new ToolInputError('text_to_audio needs a prompt')
+          seconds = Math.min(600, num(args.duration, 10))
+          payload.duration = seconds
+        } else {
+          const video = requireAsset(str(args.video_asset_id))
+          const { list, entry } = referenceEntry(video)
+          if (list !== 'videoRefs') throw new ToolInputError('video_asset_id must be a video asset')
+          payload.videoRefs = [entry]
+          payload.preserveSpeech = args.preserve_speech !== false
+          seconds = Number(video.duration) ? Math.min(600, Number(video.duration)) : null
+        }
+        const usdPerSecond = mono ? 0.015 : 0.02
+        const estimate = {
+          usdPerSecond,
+          ...(seconds ? { seconds: Math.round(seconds * 10) / 10, estimatedUsd: Math.round(seconds * usdPerSecond * count * 10000) / 10000 } : {}),
+        }
+        if (args.estimate_only === true) {
+          return { provider: PROVIDER_LABEL.fal, model: payload.model, mode, ...estimate, note: 'Nothing was generated. Call again without estimate_only to run it.' }
+        }
+        adaptPayloadForProvider('fal', type, payload)
+        const tasks = await enqueueVariants('fal', type, payload, count)
+        return { provider: PROVIDER_LABEL.fal, model: payload.model, mode, ...estimate, references: extractReferences(payload), tasks, next: 'Call wait_for_tasks with these task ids.' }
+      },
+    },
+    {
       name: 'seed_audio_generate',
       title: 'Seed Audio 1.5 (ByteDance)',
       description: 'ByteDance Seed Audio 1.5 on Kie.ai, fal.ai, APIMart or BytePlus ModelArk, into the library as audio assets. Modes: text_to_audio (speech, sound effects and ambience from a prompt; put spoken words in quotes; up to 6 reference audios of 2–30 s clone voices, named "Audio 1", "Audio 2"… in the prompt, or one reference image sets the scene), video_to_audio (a video + prompt → a matching audio track), video_translation (a video spoken in Chinese or English → dubbed into target_language; fal, APIMart and BytePlus also return the dubbed video) and stem_separation (one audio → one asset per track: voice, music, effects). Billed per second of output; estimate_only: true returns the rate and, when the length is known, the estimated cost without generating. kie, fal and apimart queue a task (wait_for_tasks); byteplus answers in the same call (dubbing takes around 10 minutes) and only takes videos as public URLs. Never tested live in this build: check the first result.',

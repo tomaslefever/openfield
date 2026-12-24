@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 const electronAPI = {
   assets: {
     list: (query?: any) => ipcRenderer.invoke('assets:list', query),
+    generationCosts: (query?: any) => ipcRenderer.invoke('assets:generationCosts', query),
     get: (id: string) => ipcRenderer.invoke('assets:get', id),
     delete: (id: string) => ipcRenderer.invoke('assets:delete', id),
     toggleFavorite: (id: string) => ipcRenderer.invoke('assets:toggleFavorite', id),
@@ -103,6 +104,19 @@ const electronAPI = {
     recaption: (prompt: string, images?: string[]) => ipcRenderer.invoke('vidu:live:recaption', prompt, images),
     status: (liveId: string) => ipcRenderer.invoke('vidu:live:status', liveId),
     recording: (liveId: string) => ipcRenderer.invoke('vidu:live:recording', liveId),
+  },
+  oyster: {
+    listWorlds: () => ipcRenderer.invoke('oyster:worlds:list'),
+    createWorld: (input: any) => ipcRenderer.invoke('oyster:worlds:create', input),
+    refreshWorld: (id: string) => ipcRenderer.invoke('oyster:worlds:refresh', id),
+    removeWorld: (id: string) => ipcRenderer.invoke('oyster:worlds:remove', id),
+    session: (worldId: string, seconds: number) => ipcRenderer.invoke('oyster:session', worldId, seconds),
+    listTravels: () => ipcRenderer.invoke('oyster:travels:list'),
+    registerTravel: (input: any) => ipcRenderer.invoke('oyster:travels:register', input),
+    forgetTravel: (id: string) => ipcRenderer.invoke('oyster:travels:forget', id),
+    instruct: (id: string, content: string) => ipcRenderer.invoke('oyster:travels:instruct', id, content),
+    endTravel: (id: string) => ipcRenderer.invoke('oyster:travels:end', id),
+    collect: (id: string) => ipcRenderer.invoke('oyster:travels:collect', id),
   },
   layers: {
     capabilities: () => ipcRenderer.invoke('layers:capabilities'),

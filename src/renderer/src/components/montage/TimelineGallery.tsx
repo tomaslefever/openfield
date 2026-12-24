@@ -77,7 +77,7 @@ export function TimelineGallery() {
             <p className="eyebrow !text-current opacity-70">Empieza aquí</p>
             <h2 className="mt-2 text-[26px] font-strong leading-snug tracking-tight">Crea tu primer timeline</h2>
             <p className="mt-2 max-w-md text-body opacity-80">Arrastra videos, imágenes y audio de tu biblioteca, ajusta el corte y exporta un MP4.</p>
-            <button onClick={create} className="btn-primary mt-6 flex items-center gap-1.5">
+            <button onClick={create} className="btn-secondary mt-6 flex items-center gap-1.5">
               <Plus size={14} /> Nuevo timeline
             </button>
           </div>

@@ -54,6 +54,8 @@ export interface ModelPricing {
   maxVideoRefs?: number
   /** Billed by the length of the input video (video upscalers), not a chosen duration */
   durationFromInputVideo?: boolean
+  /** Audio-driven (talking portraits): needs an image and an audio, and lasts what the audio does */
+  durationFromAudio?: boolean
   /** Selectable frame rates; the FPS selector only shows with more than one */
   fpsOptions?: number[]
   /** Music model that picks its own length: no duration control is shown or sent */
@@ -1521,6 +1523,31 @@ export const VIDEO_MODELS: ModelPricing[] = [
     t2vId: 'fal-ai/sync-lipsync/v3', i2vId: 'fal-ai/sync-lipsync/v3/image-to-video', refId: 'fal-ai/sync-lipsync/v3',
     prices: [{ resolution: 'video', cost: 0.1333 }],
     supportsVideoRef: true, maxVideoRefs: 1, supportsAudioRef: true, durationFromInputVideo: true },
+  // VEED Fabric 2.0: portrait + audio up to 5 min → talking video, 720p, no prompt
+  { name: 'VEED Fabric 2.0 (Fal)', category: 'VEED', unit: 's', provider: 'fal',
+    t2vId: 'veed/fabric-2.0', i2vId: 'veed/fabric-2.0',
+    prices: [{ resolution: '720p', cost: 0.10 }],
+    durationMax: 300, resolutions: ['720p'],
+    supportsAudioRef: true, durationFromAudio: true },
+  // Mirelo SFX 2.1: the same clip back with sound effects matched to the picture; the prompt is optional
+  { name: 'Mirelo SFX 2.1 (Fal)', category: 'Mirelo', unit: 's', provider: 'fal',
+    t2vId: 'mirelo-ai/sfx2.1/video-to-video', refId: 'mirelo-ai/sfx2.1/video-to-video',
+    prices: [{ resolution: 'video', cost: 0.02 }],
+    supportsVideoRef: true, maxVideoRefs: 1, durationFromInputVideo: true },
+  { name: 'Mirelo SFX 2.1 Mono (Fal)', category: 'Mirelo', unit: 's', provider: 'fal',
+    t2vId: 'mirelo-ai/sfx2.1/video-to-video/mono', refId: 'mirelo-ai/sfx2.1/video-to-video/mono',
+    prices: [{ resolution: 'video', cost: 0.015 }],
+    supportsVideoRef: true, maxVideoRefs: 1, durationFromInputVideo: true },
+  // FLUX Video Upscaler V2: up to 60 s and 50 MB. Plain = precise (faithful, up to ×3), Creative adds
+  // detail (up to ×5); the queue works out the factor from the source
+  { name: 'FLUX Video Upscaler V2 (Fal)', category: 'Black Forest Labs', unit: 's', provider: 'fal',
+    t2vId: 'blackforestlabs/flux-video-upscale', refId: 'blackforestlabs/flux-video-upscale',
+    prices: [
+      { resolution: '1080p', cost: 0.084 }, { resolution: '2K', cost: 0.15 }, { resolution: '4K', cost: 0.33 },
+      { resolution: '1080p Creative', cost: 0.12 }, { resolution: '2K Creative', cost: 0.21 }, { resolution: '4K Creative', cost: 0.474 },
+    ],
+    durationMax: 60, resolutions: ['1080p', '2K', '4K', '1080p Creative', '2K Creative', '4K Creative'], durationFromInputVideo: true,
+    supportsVideoRef: true, maxVideoRefs: 1 },
   // Per second at ≤30 fps (above 30 fps ×2); standard tier
   { name: 'ByteDance Video Upscaler (Fal)', category: 'ByteDance', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/bytedance-upscaler/upscale/video', i2vId: 'fal-ai/bytedance-upscaler/upscale/video',
@@ -2200,6 +2227,11 @@ export const AUDIO_MODELS: ModelPricing[] = [
     prices: [{ resolution: 'clip', cost: 0.01 }] },
   { name: 'Sonilo V1.1 (Fal)', category: 'Sonilo', unit: 'img', t2aId: 'sonilo/v1.1/text-to-music', kind: 'music', provider: 'fal',
     prices: [{ resolution: 'clip', cost: 0.075 }] },
+  // Mirelo SFX 2.1: sound effects and ambience from a prompt, up to 600 s
+  { name: 'Mirelo SFX 2.1 (Fal)', category: 'Mirelo', unit: 's', t2aId: 'mirelo-ai/sfx2.1/text-to-audio', kind: 'music', provider: 'fal', durationMax: 600,
+    prices: [{ resolution: 'std', cost: 0.02 }] },
+  { name: 'Mirelo SFX 2.1 Mono (Fal)', category: 'Mirelo', unit: 's', t2aId: 'mirelo-ai/sfx2.1/text-to-audio/mono', kind: 'music', provider: 'fal', durationMax: 600,
+    prices: [{ resolution: 'std', cost: 0.015 }] },
   { name: 'Lyria 3.5 (Fal)', category: 'Google', unit: 'img', t2aId: 'google/lyria-3.5', kind: 'music', provider: 'fal', hideDuration: true,
     prices: [{ resolution: 'clip', cost: 0.10 }] },
   { name: 'Stable Audio Open (Fal)', category: 'Stability', unit: 'img', t2aId: 'fal-ai/stable-audio-open', kind: 'music', provider: 'fal',
@@ -2421,7 +2453,7 @@ export function getSeedance20Dimensions(resolution: string = '720p', aspectRatio
 // - Kling 3.0 multi-shot bills the sum of all scene durations
 export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {}): number {
   const audio = ctx.audioRefSeconds && ctx.audioRefSeconds > 0 ? ctx.audioRefSeconds : 0
-  if (model.t2vId === 'omnihuman-1-5' || model.t2vId === 'omnihuman-2-0') return audio
+  if (model.t2vId === 'omnihuman-1-5' || model.t2vId === 'omnihuman-2-0' || model.durationFromAudio) return audio
   // P-Video 2 (Replicate or Pruna) with audio bills the audio's length, not the requested duration
   if (pVideo2Variant(model.t2vId) === 'p-video-2' && audio > 0) return audio
   if (model.t2vId === 'pruna/p-video-2-pro-avatar') {
@@ -2448,6 +2480,8 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
     if (isHappyWanModel(model)) return Math.min(secs, 45)
     // Kandinsky Video SR trims the source to 15 s
     if (model.t2vId === 'kandinsky/video-sr/v2') return Math.min(secs, 15)
+    // Mirelo SFX generates at most 600 s of sound
+    if (model.t2vId?.startsWith('mirelo-ai/')) return Math.min(secs, 600)
     return secs
   }
   if ((model.t2vId?.startsWith('kling-3') || model.t2vId?.startsWith('kling-video/v3') || model.t2vId?.startsWith('klingai/kling-3')) && ctx.multiSceneSeconds && ctx.multiSceneSeconds.length > 0) {

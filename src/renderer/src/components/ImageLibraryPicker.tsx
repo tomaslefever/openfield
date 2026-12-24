@@ -380,7 +380,7 @@ export const ImageLibraryPicker = memo(function ImageLibraryPicker({
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
             <button
               onClick={handleConfirmInsert}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-accent-600 hover:bg-accent-500 text-on-accent font-medium text-xs shadow-float border border-accent-400/30 transition-all transform hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-md"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-brand hover:bg-brand-hover text-on-brand font-medium text-xs shadow-float border border-transparent transition-all transform hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-md"
             >
               <Check size={14} className="stroke-[2.5]" />
               <span>

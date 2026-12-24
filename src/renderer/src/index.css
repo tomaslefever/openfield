@@ -7,8 +7,8 @@
  * (`bg-surface-900/25`). `:root` is the light theme, `.dark` (set on <html>) the dark one.
  * The `surface` scale is inverted in light mode: 950 is the canvas and 50 the strongest ink,
  * so existing `bg-surface-950 text-surface-100` markup renders correctly in both themes.
- * `accent` is a monochrome ink scale (no brand hue): solid fills are the primary surface and
- * take `text-on-accent`.
+ * `accent` is a monochrome ink scale: solid fills take `text-on-accent`. The one brand hue is
+ * `brand` (red): the primary action of a view (`.btn-primary`, Generate) and the keyboard focus ring.
  */
 @layer base {
   :root {
@@ -44,7 +44,7 @@
     --canvas: 255 255 255;
     --ink: 0 0 0;
     --ink-muted: 92 92 92;
-    --ink-subtle: 128 128 128;
+    --ink-subtle: 112 112 112;
     --hairline: 230 230 230;
     --hairline-soft: 241 241 241;
     --surface-soft: 247 247 245;
@@ -52,6 +52,17 @@
     --on-accent: 255 255 255;
     --overlay: 0 0 0;
     --accent-magenta: 255 61 139;
+
+    /* Brand red (Openfield design system): the mark and the one primary action of a view */
+    --brand: 212 53 26;
+    --brand-hover: 184 44 20;
+    --on-brand: 255 255 255;
+    --brand-text: 196 47 23;
+    --brand-soft: 251 233 229;
+    --control-border: 138 138 138;
+    --success: 24 121 78;
+    --warning: 154 103 0;
+    --danger: 180 18 58;
 
     --block-lime: 220 238 177;
     --block-lilac: 197 176 244;
@@ -99,7 +110,7 @@
     --canvas: 14 14 14;
     --ink: 236 236 236;
     --ink-muted: 161 161 161;
-    --ink-subtle: 115 115 115;
+    --ink-subtle: 138 138 138;
     --hairline: 44 44 44;
     --hairline-soft: 32 32 32;
     --surface-soft: 24 24 24;
@@ -107,6 +118,16 @@
     --on-accent: 10 10 10;
     --overlay: 0 0 0;
     --accent-magenta: 255 61 139;
+
+    --brand: 212 53 26;
+    --brand-hover: 184 44 20;
+    --on-brand: 255 255 255;
+    --brand-text: 255 107 79;
+    --brand-soft: 58 24 17;
+    --control-border: 110 110 110;
+    --success: 91 212 154;
+    --warning: 227 179 65;
+    --danger: 255 122 153;
 
     /* Pastel blocks on dark: deep grounds with the pastel as ink */
     --block-lime: 36 44 24;
@@ -138,6 +159,12 @@
 
   html {
     font-feature-settings: 'kern', 'cv11';
+  }
+
+  /* Keyboard focus: a solid brand ring, clear of the control */
+  :focus-visible {
+    outline: 2px solid rgb(var(--brand));
+    outline-offset: 2px;
   }
 
   body {
@@ -176,7 +203,7 @@
 @layer components {
   /* Buttons: every CTA is a pill, icon buttons are circles (DESIGN.md) */
   .btn-primary {
-    @apply bg-accent-600 hover:bg-accent-500 text-on-accent px-4 py-2 rounded-pill text-sm font-emphasis transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
+    @apply bg-brand hover:bg-brand-hover text-on-brand px-4 py-2 rounded-pill text-sm font-emphasis transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
@@ -188,7 +215,7 @@
   }
 
   .btn-danger {
-    @apply bg-red-600/10 text-red-500 dark:text-red-400 hover:bg-red-600/20 px-3 py-1.5 rounded-pill text-sm transition-colors;
+    @apply bg-danger/10 text-danger hover:bg-danger/20 px-3 py-1.5 rounded-pill text-sm transition-colors;
   }
 
   .btn-icon {
@@ -196,7 +223,7 @@
   }
 
   .input-field {
-    @apply bg-surface-900/50 border border-surface-700 rounded-lg px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500/30 transition-colors w-full;
+    @apply bg-surface-900/50 border border-control-border rounded-lg px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:outline-none focus:border-brand focus:ring-1 focus:ring-brand/40 transition-colors w-full;
   }
 
   /* Containers: hairline, not shadow */
@@ -227,14 +254,15 @@
     @apply font-mono text-eyebrow uppercase text-ink-subtle;
   }
 
-  /* Pastel color blocks — use at most one per viewport */
-  .block-lime { @apply bg-block-lime text-block-lime-ink; }
-  .block-lilac { @apply bg-block-lilac text-block-lilac-ink; }
-  .block-cream { @apply bg-block-cream text-block-cream-ink; }
-  .block-mint { @apply bg-block-mint text-block-mint-ink; }
-  .block-pink { @apply bg-block-pink text-block-pink-ink; }
-  .block-coral { @apply bg-block-coral text-block-coral-ink; }
-  .block-navy { @apply bg-block-navy text-block-navy-ink; }
+  /* Feature blocks. They used to be pastel; the design system keeps one hue, so they are neutral
+     panels now and only the "best" highlight (lime) takes the success tint: red stays for the brand and the main action. */
+  .block-lime { @apply bg-success/15 text-ink; }
+  .block-lilac,
+  .block-cream,
+  .block-mint,
+  .block-pink,
+  .block-coral,
+  .block-navy { @apply bg-surface-soft text-ink border border-hairline; }
 }
 
 @keyframes pop-in {

@@ -13,6 +13,9 @@
  *              cutouts, or a marked copy), `nano-banana-3-layer-decomposition` (3–6 layers) and
  *              `nano-banana-3-upscale` (2K / 4K / 8K). No SVG and no web search.
  *
+ * fal also splits a picture with Ideogram 4.6 Layerize (`splitModel: 'ideogram'`): every distinct
+ * object it finds, each cropped with its place on the canvas. fal.ai/models/ideogram/v4.6/layerize
+ *
  * Upscaling (`upscale`) is one image in, the same picture out at 2K / 4K / 8K: fal `/upsample`
  * and KIE `nano-banana-3-upscale`.
  *
@@ -52,6 +55,9 @@ export interface LayerRequest {
   /** decompose: number of layers (3–6), or one description per layer, background first */
   numLayers?: number
   layerDescriptions?: string[]
+  /** decompose (fal): Ideogram 4.6 Layerize instead of Nano Banana 3. It picks the number of layers;
+   *  `prompt` says what to separate */
+  splitModel?: 'nano-banana' | 'ideogram'
   /** extract: what to cut out, one description per object (fal up to 10, KIE up to 6) */
   objects?: string[]
   /** extract (fal, KIE): a copy of `image` with bold red markup around the object to cut out */
@@ -67,8 +73,19 @@ export interface LayerRequest {
   height: number
 }
 
+/** Where a cropped layer goes, as fractions of the canvas; `rotation` in clockwise degrees */
+export interface LayerPlacement {
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+}
+
 export interface LayerResult {
   images: LayerImage[]
+  /** One per image when they come cropped (Ideogram); without it each image covers the whole canvas */
+  placements?: LayerPlacement[]
   /** One label per image, when the operation knows what each one is */
   labels?: string[]
   /** svg: the layered, editable SVG file; `images[0]` is its flat preview */
@@ -93,14 +110,16 @@ export interface ProviderCapabilities {
   svg: boolean
   /** Same picture at 2K / 4K / 8K */
   upscale: boolean
+  /** decompose also offers Ideogram 4.6 Layerize */
+  ideogramSplit: boolean
   /** Most objects one extraction takes */
   maxObjects: number
 }
 
 export const LAYER_CAPABILITIES: Record<LayerProvider, ProviderCapabilities> = {
-  fal: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: true, svg: true, upscale: true, maxObjects: 10 },
-  replicate: { generate: true, edit: true, transparent: true, mask: false, decompose: 'composed', extract: 'composed', marked: false, webSearch: false, svg: false, upscale: false, maxObjects: 10 },
-  kie: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: false, svg: false, upscale: true, maxObjects: 6 },
+  fal: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: true, svg: true, upscale: true, ideogramSplit: true, maxObjects: 10 },
+  replicate: { generate: true, edit: true, transparent: true, mask: false, decompose: 'composed', extract: 'composed', marked: false, webSearch: false, svg: false, upscale: false, ideogramSplit: false, maxObjects: 10 },
+  kie: { generate: true, edit: true, transparent: true, mask: true, decompose: 'native', extract: 'native', marked: true, webSearch: false, svg: false, upscale: true, ideogramSplit: false, maxObjects: 6 },
 }
 
 /**
@@ -113,6 +132,8 @@ const PRICE: Record<LayerProvider, Record<string, number>> = {
   replicate: { '1K': 0.034, '2K': 0.050, '4K': 0.113, '8K': 0.34 },
   kie: { '1K': 0.02, '2K': 0.03, '4K': 0.045, '8K': 0.09 },
 }
+/** Ideogram 4.6 Layerize: the picture with its background, plus each foreground layer; same at 1K and 2K */
+const ideogramSplitCost = (foreground: number) => 0.04 + 0.03 * foreground
 const UPSCALE_TIERS: UpscaleTier[] = ['2K', '4K', '8K']
 
 const ASPECTS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16']
@@ -143,7 +164,9 @@ function priceTier(req: Pick<LayerRequest, 'op' | 'resolution' | 'width' | 'heig
   return req.op === 'upscale' ? (req.resolution || '2K') : resolutionTier(req.width, req.height)
 }
 
-export function estimateLayerCost(req: Pick<LayerRequest, 'provider' | 'op' | 'numLayers' | 'layerDescriptions' | 'objects' | 'resolution' | 'width' | 'height'>): number {
+export function estimateLayerCost(req: Pick<LayerRequest, 'provider' | 'op' | 'splitModel' | 'numLayers' | 'layerDescriptions' | 'objects' | 'resolution' | 'width' | 'height'>): number {
+  // The model decides how many layers there are: 4 elements is a guess
+  if (req.op === 'decompose' && req.splitModel === 'ideogram') return ideogramSplitCost(4)
   const unit = PRICE[req.provider][priceTier(req)]
   const caps = LAYER_CAPABILITIES[req.provider]
   let images = 1
@@ -198,6 +221,22 @@ async function runFal(key: string, req: LayerRequest): Promise<Omit<LayerResult,
     const out = await falRun(key, `${base}/upsample`, { image_urls: [dataUri(req.image!)], resolution: req.resolution || '2K', output_format: 'png' })
     if (!out?.images?.[0]?.url) throw new Error('fal no devolvió la imagen escalada.')
     return { images: [await download(out.images[0].url)] }
+  }
+  if (req.op === 'decompose' && req.splitModel === 'ideogram') {
+    const input: Record<string, any> = { image_url: dataUri(req.image!), resolution: resolution === '1K' ? '1K' : '2K' }
+    if (req.prompt?.trim()) input.prompt = req.prompt.trim().slice(0, 2048)
+    const out = await falRun(key, 'ideogram/v4.6/layerize', input)
+    const layers: any[] = (out?.layers || []).filter((l: any) => l?.image?.url && l.box)
+    if (!layers.length || !(out.width > 0 && out.height > 0)) throw new Error('fal no devolvió capas.')
+    return {
+      images: await Promise.all(layers.map((l) => download(l.image.url))),
+      labels: layers.map((_l, i) => (i === 0 ? 'Fondo' : `Capa ${i}`)),
+      placements: layers.map((l) => ({
+        x: l.box.x / out.width, y: l.box.y / out.height,
+        width: l.box.width / out.width, height: l.box.height / out.height,
+        rotation: Number(l.rotation) || 0,
+      })),
+    }
   }
   if (req.op === 'decompose') {
     const input: Record<string, any> = { image_url: dataUri(req.image!), resolution, aspect_ratio: 'auto' }
@@ -420,6 +459,7 @@ export function validateLayerRequest(req: LayerRequest): void {
   if (req.markedImage && !caps.marked) throw new Error(`${name} no extrae a partir de una marca. Usa fal o KIE.`)
   if (req.webSearch && !caps.webSearch) throw new Error(`${name} no ofrece búsqueda web para imágenes. Usa fal.`)
   if (req.op === 'decompose' && !caps.decompose) throw new Error(`${name} no puede descomponer una imagen en capas.`)
+  if (req.splitModel === 'ideogram' && !caps.ideogramSplit) throw new Error(`${name} no ofrece Ideogram Layerize. Usa fal.`)
   if (req.op === 'extract' && !caps.extract) throw new Error(`${name} no puede extraer objetos con transparencia.`)
   if (req.transparent && !caps.transparent) throw new Error(`${name} no genera fondos transparentes.`)
   if (req.mask && !caps.mask) throw new Error(`${name} no admite edición con máscara. Usa fal o KIE.`)
@@ -433,5 +473,8 @@ export async function runLayerOp(keys: Partial<Record<LayerProvider, string>>, r
   const result = await run(key, req)
   const images = result.images.filter((img) => img?.base64)
   if (!images.length) throw new Error('El proveedor no devolvió ninguna imagen.')
-  return { ...result, images, estimatedCost: Math.round(PRICE[req.provider][priceTier(req)] * images.length * 1000) / 1000 }
+  const cost = req.op === 'decompose' && req.splitModel === 'ideogram'
+    ? ideogramSplitCost(images.length - 1)
+    : PRICE[req.provider][priceTier(req)] * images.length
+  return { ...result, images, estimatedCost: Math.round(cost * 1000) / 1000 }
 }

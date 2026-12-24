@@ -304,7 +304,7 @@ export function RecorderModal({ onClose, onConfirm, source = 'mic' }: RecorderMo
         {phase === 'review' && (
           <div className="flex items-center gap-2 justify-end border-t border-surface-800 pt-3">
             <button onClick={onClose} className="px-4 py-2 rounded-pill text-xs text-surface-400 hover:text-surface-200 transition-colors">Cancel</button>
-            <button onClick={confirm} className="px-4 py-2 bg-accent-600 hover:bg-accent-500 text-on-accent rounded-pill text-xs font-medium transition-colors flex items-center gap-1.5">
+            <button onClick={confirm} className="px-4 py-2 bg-brand hover:bg-brand-hover text-on-brand rounded-pill text-xs font-medium transition-colors flex items-center gap-1.5">
               <Check size={12} /> Use this audio
             </button>
           </div>

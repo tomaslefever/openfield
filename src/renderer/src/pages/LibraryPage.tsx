@@ -5,6 +5,7 @@ import { Search, Trash2, Star, Cloud, CheckSquare, Square, Loader, AlertCircle, 
 import { toast } from 'sonner'
 import { srcUrl, fileUrl, posterUrl } from '../services/file-url'
 import { usePagedAssets } from '../hooks/usePagedAssets'
+import { useGenerationCosts } from '../hooks/useGenerationCosts'
 import { useGridFlip } from '../hooks/useGridFlip'
 import { useAppStore } from '../stores/app-store'
 import { useWorkspaceStore, isAssetUnseen } from '../stores/workspace-store'
@@ -23,6 +24,8 @@ import { cleanModelName, getAssetProvider } from '../lib/models'
 import { isSeedanceDraft } from '../components/models/DraftFinalizeButton'
 import { RetryGenerationButton } from '../components/ui/RetryGenerationButton'
 import { AssetDetailModal } from '../components/assets/AssetDetailModal'
+import { GenerationCostPill, ModelFilter } from '../components/assets/GenerationCosts'
+import { costsByModel, summarizeCosts } from '../lib/generation-cost'
 
 // Cards per row in the Playground grid, adjustable from the top bar slider.
 const GRID_COLS_KEY = 'openfield-playground-cols'
@@ -212,6 +215,11 @@ const MODEL_NAMES: Record<string, string> = {
   'fal-ai/sync-lipsync/v3/image-to-video': 'Sync-3 Lipsync',
   'fal-ai/bytedance-upscaler/upscale/video': 'ByteDance Upscaler',
   'kandinsky/video-sr/v2': 'Kandinsky Video SR 2.0',
+  'blackforestlabs/flux-video-upscale': 'FLUX Video Upscaler V2',
+  'alibaba/happy-oyster-1-5': 'Happy Oyster 1.5',
+  'veed/fabric-2.0': 'VEED Fabric 2.0',
+  'mirelo-ai/sfx2.1/video-to-video': 'Mirelo SFX 2.1',
+  'mirelo-ai/sfx2.1/video-to-video/mono': 'Mirelo SFX 2.1 Mono',
   'google/gemini-omni-flash-1-2': 'Gemini Omni 1.2 Flash',
   'pixverse-v6-max/text-to-video': 'PixVerse V6 Max',
   'pixverse-v6-max/image-to-video': 'PixVerse V6 Max',
@@ -394,6 +402,10 @@ const MODEL_NAMES: Record<string, string> = {
   'openaudio-text-to-music': 'OpenAudio Music',
   'mucat-text-to-music': 'MuCat Music',
   'elevenlabs:sfx': 'ElevenLabs Music',
+  'mirelo-ai/sfx2.1/text-to-audio': 'Mirelo SFX 2.1',
+  'mirelo-ai/sfx2.1/text-to-audio/mono': 'Mirelo SFX 2.1 Mono',
+  'mirelo-ai/sfx2.1/video-to-audio': 'Mirelo SFX 2.1 · Video a audio',
+  'mirelo-ai/sfx2.1/video-to-audio/mono': 'Mirelo SFX 2.1 Mono · Video a audio',
 }
 
 // Files dragged in from the OS. Dragging a grid asset also reports 'Files' in Chromium,
@@ -639,6 +651,9 @@ export function LibraryPage() {
   const [showBulkTag, setShowBulkTag] = useState(false)
   const [showBulkDelete, setShowBulkDelete] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
+  // Imported files live in their own view: they are not generations and cost nothing
+  const [source, setSource] = useState<'generated' | 'imported'>('generated')
+  const [modelFilter, setModelFilter] = useState<{ key: string; name: string } | null>(null)
   const [allTags, setAllTags] = useState<string[]>([])
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
@@ -714,6 +729,7 @@ export function LibraryPage() {
   const handleDropFiles = async (files: FileList | File[]) => {
     if (importingFiles || files.length === 0) return
     setImportingFiles(true)
+    let importedVisual = false
     try {
       const api = (window as any).electronAPI
       for (const file of Array.from(files)) {
@@ -728,8 +744,11 @@ export function LibraryPage() {
           reader.readAsDataURL(file)
         })
         if (!base64) continue
-        await api?.assets.importBase64(base64, file.type || 'application/octet-stream', file.name, undefined, 'import')
+        const imported = await api?.assets.importBase64(base64, file.type || 'application/octet-stream', file.name, undefined, 'import')
+        if (imported?.type === 'image' || imported?.type === 'video') importedVisual = true
       }
+      // Show the files where they landed
+      if (importedVisual) setSource('imported')
       reset()
       await refreshOrphans()
     } catch (err) {
@@ -741,6 +760,45 @@ export function LibraryPage() {
 
   const pagedTypes = useMemo(() => [...activeTypes], [activeTypes])
 
+  const { items: pricedItems, failed: costFailed } = useGenerationCosts({
+    types: pagedTypes,
+    search,
+    isFavorite: showFavorites,
+    aspectRatio: assetSearch.aspectRatio,
+    enabled: source === 'generated',
+    labelOf: modelLabel,
+  })
+
+  // The models on offer (and the stored ids behind each) ignore the model filter itself
+  const usedModels = useMemo(
+    () => costsByModel((pricedItems || []).filter((g) => !g.isDeleted && g.isArchived === showArchived)),
+    [pricedItems, showArchived],
+  )
+  const modelIds = useMemo(() => {
+    if (!modelFilter || !pricedItems) return undefined
+    return [...new Set(pricedItems.filter((g) => g.modelKey === modelFilter.key).map((g) => g.modelUsed))]
+  }, [pricedItems, modelFilter])
+  const costs = useMemo(() => {
+    if (!pricedItems) return null
+    const items = modelFilter ? pricedItems.filter((g) => g.modelKey === modelFilter.key) : pricedItems
+    const alive = items.filter((g) => !g.isDeleted)
+    return {
+      view: summarizeCosts(alive.filter((g) => g.isArchived === showArchived)),
+      otherSide: summarizeCosts(alive.filter((g) => g.isArchived !== showArchived)),
+      deleted: summarizeCosts(items.filter((g) => g.isDeleted)),
+    }
+  }, [pricedItems, modelFilter, showArchived])
+  const costScope = [
+    typeFilter === 'image' ? 'Imágenes' : typeFilter === 'video' ? 'Videos' : 'Imágenes y videos',
+    modelFilter?.name,
+    showFavorites && 'favoritos',
+    showArchived && 'archivados',
+    search && `"${search}"`,
+  ].filter(Boolean).join(' · ')
+
+  // A model picked in one workspace or type may not exist in another
+  useEffect(() => { setModelFilter(null) }, [activeWorkspaceId, typeFilter])
+
   const { assets, total, hasMore, initialLoading, loadingMore, sentinelRef, reset, loadMore, updateAsset, removeAssets } = usePagedAssets({
     types: pagedTypes,
     search,
@@ -748,7 +806,9 @@ export function LibraryPage() {
     isArchived: showArchived ? true : undefined,
     aspectRatio: assetSearch.aspectRatio,
     pageSize: 20,
-    excludeUploads: true,
+    generatedOnly: source === 'generated',
+    importedOnly: source === 'imported',
+    modelsUsed: source === 'generated' ? modelIds : undefined,
   })
 
   const pendingNextRef = useRef(false)
@@ -962,6 +1022,9 @@ export function LibraryPage() {
   }, [assets])
 
   const handleGenerate = useCallback(async (params: any) => {
+    // The new generation must be visible
+    setSource('generated')
+    setModelFilter(null)
     try {
       const api = (window as any).electronAPI
       const isVideo = params?.mode === 'video' || params?.duration !== undefined || params?.fps !== undefined || params?.firstFrameBase64 !== undefined || params?.videoRefs?.length > 0 || params?.model?.includes('video') || params?.model?.startsWith('wan') || params?.model?.startsWith('kling') || params?.model?.startsWith('bytedance/') || params?.model?.startsWith('hailuo/') || params?.model?.startsWith('minimax') || params?.model?.startsWith('prunaai/') || params?.model?.startsWith('pruna/') || params?.model?.startsWith('pixverse-v6/') || params?.model === 'omnihuman-1-5' || params?.model === 'omnihuman-2-0' || params?.model === 'google/gemini-omni-flash-1-1' || params?.model === 'philz1337x/crystal-video-upscaler'
@@ -1294,11 +1357,33 @@ export function LibraryPage() {
       }}
     >
       {/* Top bar stays fixed: it sits outside the scrolling grid. z-20 keeps the tag menu above the grid. */}
-      <div className="flex-shrink-0 relative z-20 flex items-center gap-2 px-4 pt-4 pb-3">
+      <div className="flex-shrink-0 relative z-20 flex flex-wrap items-center gap-2 px-4 pt-4 pb-3">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-surface-200">Playground</span>
           <span className="text-[10px] text-surface-500">({total})</span>
         </div>
+        <div className="flex-shrink-0 flex gap-1 bg-surface-900/40 rounded-pill p-1 border border-surface-800/60">
+          {([['generated', 'Generados'], ['imported', 'Importados']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => { setSource(id); clearSelection() }}
+              aria-pressed={source === id}
+              className={`px-3 py-1.5 rounded-pill text-xs font-medium transition-colors ${source === id ? 'bg-surface-800 text-surface-100' : 'text-surface-500 hover:text-surface-100'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {source === 'generated' && (
+          <GenerationCostPill
+            summary={costs?.view ?? null}
+            failed={costFailed}
+            archived={costs?.otherSide ?? null}
+            deleted={costs?.deleted ?? null}
+            showArchived={showArchived}
+            scope={costScope}
+          />
+        )}
         {selectedIds.size > 0 ? (
           <div className="ml-auto flex items-center min-w-0">
             <BulkActionBar
@@ -1316,7 +1401,7 @@ export function LibraryPage() {
           </div>
         ) : (
           <>
-            <div className="relative flex-1 max-w-xs ml-auto" ref={searchRef}>
+            <div className="relative flex-1 min-w-[140px] max-w-xs ml-auto" ref={searchRef}>
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
               <input
                 value={search}
@@ -1345,6 +1430,7 @@ export function LibraryPage() {
                 </div>
               )}
             </div>
+            {source === 'generated' && <ModelFilter models={usedModels} value={modelFilter} onChange={setModelFilter} />}
             <button
               onClick={() => reset()}
               title="Reload assets"
@@ -1488,7 +1574,7 @@ export function LibraryPage() {
           {assets.length === 0 && !initialLoading && (
             <div className="flex flex-col items-center justify-center py-20 text-surface-600">
               <svg xmlns="http://www.w3.org/2000/svg" width={48} height={48} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mb-4 opacity-50"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              <p className="text-sm">No assets found. Generate images/videos or import files.</p>
+              <p className="text-sm">{source === 'imported' ? 'No hay archivos importados con este filtro. Arrastra archivos aquí para importarlos.' : 'No hay generaciones con este filtro.'}</p>
             </div>
           )}
         </div>

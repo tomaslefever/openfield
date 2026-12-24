@@ -10,11 +10,14 @@ export interface PagedAssetsOptions {
   aspectRatio?: string | null
   pageSize?: number
   excludeUploads?: boolean
+  generatedOnly?: boolean
+  importedOnly?: boolean
+  modelsUsed?: string[]
 }
 
 // Paginated + lazily loaded asset list. Attach `sentinelRef` to a div rendered after
 // the grid; a new page (pageSize items) is fetched when it becomes visible.
-export function usePagedAssets({ type, types, search, isFavorite, isArchived, aspectRatio, pageSize = 20, excludeUploads = false }: PagedAssetsOptions) {
+export function usePagedAssets({ type, types, search, isFavorite, isArchived, aspectRatio, pageSize = 20, excludeUploads = false, generatedOnly = false, importedOnly = false, modelsUsed }: PagedAssetsOptions) {
   const [assets, setAssets] = useState<any[]>([])
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(true)
@@ -29,6 +32,9 @@ export function usePagedAssets({ type, types, search, isFavorite, isArchived, as
   // Stabilize `types` array so unmemoized or newly allocated caller arrays don't cause infinite re-render loops
   const typesKey = types && types.length > 0 ? [...types].sort().join(',') : ''
   const memoizedTypes = useMemo(() => types, [typesKey])
+
+  const modelsKey = modelsUsed ? [...modelsUsed].sort().join('|') : ''
+  const memoizedModels = useMemo(() => modelsUsed, [modelsKey])
 
   const fetchPage = useCallback(async (pageNum: number, append: boolean) => {
     if (busyRef.current) return
@@ -48,6 +54,9 @@ export function usePagedAssets({ type, types, search, isFavorite, isArchived, as
         limit: pageSize,
         offset: pageNum * pageSize,
         excludeUploads,
+        ...(generatedOnly ? { generatedOnly: true } : {}),
+        ...(importedOnly ? { importedOnly: true } : {}),
+        ...(memoizedModels ? { modelsUsed: memoizedModels } : {}),
       })
       if (reqRef.current !== reqId) return
       const items = Array.isArray(res?.assets) ? res.assets : []
@@ -66,7 +75,7 @@ export function usePagedAssets({ type, types, search, isFavorite, isArchived, as
         else setInitialLoading(false)
       }
     }
-  }, [type, typesKey, search, isFavorite, isArchived, aspectRatio, pageSize, excludeUploads])
+  }, [type, typesKey, search, isFavorite, isArchived, aspectRatio, pageSize, excludeUploads, generatedOnly, importedOnly, memoizedModels])
 
   const reset = useCallback(() => {
     reqRef.current++

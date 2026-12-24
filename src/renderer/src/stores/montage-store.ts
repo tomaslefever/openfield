@@ -399,6 +399,15 @@ export function neighbourBounds(doc: MontageDoc, clip: MontageClip): { min: numb
 
 interface MediaProbe { duration?: number; width?: number; height?: number }
 
+/** Length of a local video's picture stream, undefined when it cannot be read */
+async function pictureDuration(file: string): Promise<number | undefined> {
+  if (/^https?:/.test(file)) return undefined
+  try {
+    const info = await api().ffmpeg.probe(file)
+    return info?.streams?.find((s: any) => s.codecType === 'video')?.duration || undefined
+  } catch { return undefined }
+}
+
 /** Reads a media file's duration and size through a throwaway element */
 export function probeMedia(url: string, kind: ClipKind): Promise<MediaProbe> {
   return new Promise((resolve) => {
@@ -842,6 +851,11 @@ export const useMontageStore = create<MontageState>((set, get) => {
       const probe = needsSize || needsDuration ? await probeMedia(fileUrl(asset.path), kind) : {}
       let sourceDuration: number | undefined
       if (kind !== 'image') sourceDuration = (needsDuration ? probe.duration : asset.duration!) || IMAGE_DEFAULT
+      if (kind === 'video' && sourceDuration !== undefined) {
+        // The sound often outlasts the picture by a few ms; past that point the last frame would repeat
+        const picture = await pictureDuration(asset.path)
+        if (picture) sourceDuration = Math.min(sourceDuration, picture)
+      }
       const width = asset.width || probe.width
       const height = asset.height || probe.height
       const duration = sourceDuration ?? IMAGE_DEFAULT

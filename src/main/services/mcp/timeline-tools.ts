@@ -768,7 +768,7 @@ export function getTimelineTools(): McpTool[] {
     {
       name: 'timeline_export',
       title: 'Export timeline to MP4',
-      description: 'Render the timeline to an H.264 MP4 (1080 px short side, 30 fps; captions burned in) and by default import it into the library as a video asset. Runs in the background: returns a job id; wait_seconds blocks up to that long. Poll with timeline_export_status. One export at a time in the whole app.',
+      description: 'Render the timeline to an H.264 MP4 (1080 px short side, at the frame rate most of its video clips have, 30 fps without video; captions burned in) and by default import it into the library as a video asset. Runs in the background: returns a job id; wait_seconds blocks up to that long. Poll with timeline_export_status. One export at a time in the whole app.',
       inputSchema: {
         type: 'object',
         properties: {

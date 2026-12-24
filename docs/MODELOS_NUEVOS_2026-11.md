@@ -1119,3 +1119,46 @@ Ninguno se probó en vivo.
   Runway solo sirve para sus propios modelos; la API de Meta, OpenRouter y Vercel AI Gateway no
   mejoran el precio de lo que ya hay.
 - Los cambios tocan el proceso principal: hay que relanzar la app para verlos.
+
+## Lote del 23-dic-2026: lanzamientos de fal del 22-dic
+
+Esquemas y precios leídos de fal el 23-dic-2026. Ninguno se probó en vivo. Ninguno tiene modo borrador.
+
+| Modelo | Ids | Precio | Dónde |
+|---|---|---|---|
+| Mirelo SFX 2.1 | `mirelo-ai/sfx2.1/{text-to-audio,video-to-audio,video-to-video}` y su variante `/mono` | $0,020/s estéreo, $0,015/s mono, por muestra | Audio, Video y MCP `sfx_generate` |
+| FLUX Video Upscaler V2 | `blackforestlabs/flux-video-upscale` | Precise $0,084 / 0,15 / 0,33 por s (1080p / 2K / 4K); Creative $0,12 / 0,21 / 0,474 | Video y botón Upscale |
+| VEED Fabric 2.0 | `veed/fabric-2.0` | $0,10/s, 720p | Video |
+| Ideogram 4.6 Layerize | `ideogram/v4.6/layerize` | $0,04 por imagen más $0,03 por capa | Canvas, «Separar» con fal |
+
+- **Mirelo**: fal genera 2 muestras por defecto y cobra ambas; la app pide 1. Con un video, la duración
+  es la del clip (máx. 600 s). `video-to-audio` solo está en el MCP.
+- **FLUX Upscaler**: fal pide un factor, no una resolución. La cola lo calcula del lado menor del video
+  (×1,5 a ×3 en Precise, hasta ×5 en Creative) y avisa si no alcanza. Se asume que fal define el tramo
+  de precio por ese lado menor (1080 / 1440 / 2160). Hasta 60 s y 50 MB.
+- **Fabric**: retrato más audio de hasta 5 min, sin prompt. Solo acepta URLs de 2.083 caracteres, así
+  que la cola sube los archivos al CDN de fal; Mirelo y FLUX usan la misma subida.
+- **Layerize**: el modelo decide cuántas capas hay, así que el costo previo supone 4 elementos y el final
+  sale de las capas recibidas. Se asume que `rotation` gira la capa sobre su centro. `editable_text`
+  (texto como capa editable) no está integrado: el texto llega como imagen.
+
+### Happy Oyster 1.5: página Worlds
+
+Mundo interactivo en vivo (`alibaba/happy-oyster-1-5`). No es una tarea de cola: se crea un mundo desde
+una imagen, se paga un viaje y se recorre con teclado, mouse y texto. Probado solo con simulaciones.
+
+- **Precio**: $0,008556 por mundo y $0,034224/s a 480p (×1,5 a 720p). `/session` cobra el largo completo
+  (60 a 600 s) por adelantado; terminar antes no devuelve nada. Un mundo sirve para varios viajes.
+- **Piezas**: `services/happy-oyster/live.ts` (fal, con la clave en el proceso principal),
+  `lib/happy-oyster-live.ts` (video y controles) y `pages/WorldsPage.tsx`.
+- **SDK**: `@happy-oyster/js-sdk` 0.3.0, versión fija. Las anteriores solo aceptan viajes de 60, 90 o
+  120 s. Es software propietario de Alibaba: su licencia permite incluirlo como parte de una aplicación
+  propia, no redistribuirlo suelto. Trae su propia `aliyun-rtc-sdk` 7.3.4 y envía telemetría a Alibaba.
+- **Red**: el navegador llama directo al servidor que indica fal. Los `*.maas.aliyuncs.com` aceptan a la
+  app; `dashscope-intl.aliyuncs.com` la rechaza por CORS. Falta confirmar cuál entrega fal.
+- **Ticket**: es de un solo uso. Si la conexión falla antes de entrar, se guarda para reintentar sin
+  volver a pagar mientras no venza (se pierde al cerrar la app).
+- **Grabación**: el viaje se anota al entrar y la grabación se busca hasta que esté lista, también
+  después de reabrir la app. Queda en el workspace del mundo.
+- **Por confirmar en vivo**: servidor que entrega fal, controles, si 1.5 permite pausar y si la pausa
+  consume tiempo, y cuánto tarda la grabación.

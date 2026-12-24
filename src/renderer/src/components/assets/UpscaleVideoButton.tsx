@@ -12,11 +12,14 @@ const GROK_UPSCALE: ModelPricing = {
   t2vId: 'grok-imagine/upscale', prices: [{ resolution: '1080p', cost: 0 }],
 }
 
+const FLUX_UPSCALE = 'blackforestlabs/flux-video-upscale'
+
 /** Video models that take one source video and return it upscaled */
 function upscaleModels(sourceModel: string): ModelPricing[] {
   const models = VIDEO_MODELS.filter(m =>
     m.t2vId === 'philz1337x/crystal-video-upscaler' ||
     m.t2vId === 'kandinsky/video-sr/v2' ||
+    m.t2vId === FLUX_UPSCALE ||
     (m.t2vId?.endsWith('/upscale') && m.durationFromInputVideo))
   return sourceModel.startsWith('grok-imagine') ? [GROK_UPSCALE, ...models] : models
 }
@@ -25,22 +28,28 @@ function providerLabel(id: string) {
   return PROVIDER_DEFS.find(p => p.id === id)?.label || id
 }
 
-/** Length of the source video in seconds, read from its metadata (0 when it can't be read) */
-function probeDuration(src: string): Promise<number> {
+/** Length in seconds and shorter side of the source video, from its metadata (0 when it can't be read) */
+function probeVideo(src: string): Promise<{ seconds: number; shortSide: number }> {
   return new Promise(resolve => {
     const v = document.createElement('video')
     v.preload = 'metadata'
     v.muted = true
-    const done = (secs: number) => { v.removeAttribute('src'); v.load(); resolve(Number.isFinite(secs) ? secs : 0) }
-    v.onloadedmetadata = () => done(v.duration)
-    v.onerror = () => done(0)
+    const done = (secs: number, shortSide: number) => { v.removeAttribute('src'); v.load(); resolve({ seconds: Number.isFinite(secs) ? secs : 0, shortSide }) }
+    v.onloadedmetadata = () => done(v.duration, Math.min(v.videoWidth, v.videoHeight))
+    v.onerror = () => done(0, 0)
     v.src = srcUrl(src) || src
   })
 }
 
-function estimate(model: ModelPricing, secs: number) {
+/** FLUX scales ×1.5–3 (precise): 4K when the source reaches it, else 1080p. The rest use their first option */
+function targetResolution(model: ModelPricing, shortSide: number) {
+  if (model.t2vId === FLUX_UPSCALE && shortSide >= 720) return '4K'
+  return model.prices[0]?.resolution
+}
+
+function estimate(model: ModelPricing, secs: number, shortSide: number) {
   if (!secs || model === GROK_UPSCALE) return null
-  const resolution = model.prices[0]?.resolution
+  const resolution = targetResolution(model, shortSide)
   const cost = model.durationFromInputVideo
     ? calcVideoCost(model, { resolution, inputVideoSeconds: secs })
     : calcVideoCost(model, { resolution, requestedSeconds: Math.ceil(secs) })
@@ -49,7 +58,7 @@ function estimate(model: ModelPricing, secs: number) {
 
 /**
  * Quick upscale of a finished video from the asset modal: a dropdown with every video upscaler
- * (Topaz on MachGen, Crystal on Replicate, Kandinsky Video SR on fal, Grok Upscale on KIE for Grok
+ * (Topaz on MachGen, Crystal on Replicate, Kandinsky Video SR and FLUX on fal, Grok Upscale on KIE for Grok
  * videos) and its provider.
  * Picking one asks for an inline confirmation; confirming queues a new task with this video as the
  * source (the result lands as a new asset).
@@ -67,6 +76,7 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
   const load = useProvidersStore(s => s.load)
   const [open, setOpen] = useState(false)
   const [seconds, setSeconds] = useState(0)
+  const [shortSide, setShortSide] = useState(0)
   const [confirming, setConfirming] = useState<ModelPricing | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -80,7 +90,12 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
     let alive = true
     const fallback = Number(params?.duration) || 0
     setSeconds(fallback)
-    if (src) probeDuration(src).then(secs => { if (alive && secs > 0) setSeconds(secs) })
+    setShortSide(0)
+    if (src) probeVideo(src).then(v => {
+      if (!alive) return
+      if (v.seconds > 0) setSeconds(v.seconds)
+      setShortSide(v.shortSide)
+    })
     return () => { alive = false }
   }, [asset.id, src])
 
@@ -105,7 +120,7 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
         }
         const payload = {
           mode: 'video', type: 'video', prompt, model: modelId, provider,
-          resolution: model.prices[0]?.resolution, videoRefs: [ref],
+          resolution: targetResolution(model, shortSide), videoRefs: [ref],
         }
         if (provider === 'machgen') await api?.machgen.generate(payload)
         else if (provider === 'replicate') await api?.replicate.generate(payload)
@@ -124,7 +139,7 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
 
   if (confirming) {
     const provider = confirming.provider || 'kie'
-    const cost = estimate(confirming, seconds)
+    const cost = estimate(confirming, seconds, shortSide)
     return (
       <div>
         <div className="flex items-center justify-between gap-2 min-h-8 rounded-lg bg-surface-soft border border-hairline pl-3 pr-1 py-1">
@@ -172,7 +187,7 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
             {models.map(model => {
               const provider = model.provider || 'kie'
               const available = isModelConfigured(model, configured)
-              const cost = estimate(model, seconds)
+              const cost = estimate(model, seconds, shortSide)
               return (
                 <li key={`${provider}:${model.t2vId}`}>
                   <button
@@ -187,7 +202,7 @@ export function UpscaleVideoButton({ asset, src, params, onQueued }: {
                       <span className="block text-xs text-ink truncate">{cleanModelName(model.name)}</span>
                       <span className="block text-meta text-ink-muted truncate">
                         {providerLabel(provider)}
-                        {model.prices[0]?.resolution && model.prices[0].resolution !== 'video' ? ` · ${model.prices[0].resolution}` : ''}
+                        {model.prices[0]?.resolution && model.prices[0].resolution !== 'video' ? ` · ${targetResolution(model, shortSide)}` : ''}
                         {!available && ' · sin API key'}
                       </span>
                     </span>

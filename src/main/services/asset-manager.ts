@@ -47,7 +47,42 @@ export interface AssetQuery {
   excludeUploads?: boolean
   /** Only generations: excludes uploads, refs and imported files */
   generatedOnly?: boolean
+  /** Only files the user imported */
+  importedOnly?: boolean
+  /** Any of these model ids (one model can be stored under several ids) */
+  modelsUsed?: string[]
   workspaceId?: string
+}
+
+/** One generation reduced to what its price depends on (no prompts, refs or base64) */
+export interface GenerationCostRow {
+  id: string
+  type: string
+  modelUsed: string
+  provider: string
+  taskId: string | null
+  /** Credits reported or computed when it finished; 0 = never recorded */
+  creditsUsed: number
+  isArchived: boolean
+  /** The asset was deleted: only its task remains */
+  isDeleted: boolean
+  params: {
+    resolution?: string
+    aspectRatio?: string
+    duration?: number
+    sound?: boolean
+    draft?: boolean
+    quality?: string
+    pvMode?: string
+    multiSceneSeconds?: number[]
+    imageCount: number
+    inputVideoSeconds: number
+    audioRefSeconds: number
+    wordCount: number
+    /** References whose length is unknown, counted as 0 s */
+    unknownVideoSeconds: boolean
+    unknownAudioSeconds: boolean
+  }
 }
 
 export class AssetManager {
@@ -71,8 +106,8 @@ export class AssetManager {
     return getRawDb().prepare('SELECT * FROM assets WHERE id = ?').get(id) || null
   }
 
-  queryAssets(query: AssetQuery = {}) {
-    const raw = getRawDb()
+  /** WHERE clause shared by the paged list and the unpaged cost totals */
+  private buildWhere(query: AssetQuery, anyArchiveState = false): { where: string; params: any[] } {
     const parts: string[] = ['1=1']
     const params: any[] = []
 
@@ -88,7 +123,9 @@ export class AssetManager {
       query.types.forEach(t => params.push(t))
     }
     if (query.isFavorite !== undefined) { parts.push('is_favorite = ?'); params.push(query.isFavorite ? 1 : 0) }
-    if (query.isArchived !== undefined) {
+    if (anyArchiveState) {
+      // no archive condition
+    } else if (query.isArchived !== undefined) {
       parts.push('is_archived = ?')
       params.push(query.isArchived ? 1 : 0)
     } else {
@@ -101,6 +138,11 @@ export class AssetManager {
       query.tags.forEach(t => params.push(`%,${t},%`))
     }
     if (query.modelUsed) { parts.push('model_used = ?'); params.push(query.modelUsed) }
+    if (query.modelsUsed) {
+      parts.push(query.modelsUsed.length > 0 ? `model_used IN (${query.modelsUsed.map(() => '?').join(', ')})` : '0')
+      params.push(...query.modelsUsed)
+    }
+    if (query.importedOnly) { parts.push("model_used = 'import'") }
     if (query.excludeUploads) { parts.push("model_used != 'upload' AND model_used != 'ref'") }
     if (query.generatedOnly) { parts.push("model_used NOT IN ('upload', 'ref', 'import')") }
     if (query.search) {
@@ -109,7 +151,12 @@ export class AssetManager {
       params.push(s, s, s, s)
     }
 
-    const where = parts.join(' AND ')
+    return { where: parts.join(' AND '), params }
+  }
+
+  queryAssets(query: AssetQuery = {}) {
+    const raw = getRawDb()
+    const { where, params } = this.buildWhere(query)
     const order = query.sortOrder === 'asc' ? 'ASC' : 'DESC'
     const orderCol = query.sortBy === 'name' ? 'file_name' : query.sortBy === 'modelUsed' ? 'model_used' : query.sortBy === 'fileSize' ? 'file_size' : 'created_at'
     const limit = query.limit || 50
@@ -121,6 +168,97 @@ export class AssetManager {
     const total = raw.prepare(`SELECT count(*) as count FROM assets WHERE ${where}`).get(...params)?.count || 0
 
     return { assets: items, total }
+  }
+
+  /**
+   * Every finished generation matching the filters, never paginated, for cost totals. Archived
+   * ones are included and flagged. Deleted ones come back from their task, but only when no filter
+   * needs the asset itself (search, favorites, tags, aspect ratio). Failed and running
+   * generations are left out: providers do not bill failures.
+   */
+  queryGenerationCosts(query: AssetQuery = {}): GenerationCostRow[] {
+    const raw = getRawDb()
+    const { where, params } = this.buildWhere({ ...query, generatedOnly: true }, true)
+    // Recorded credits first: with several outputs per task, only the first row is priced
+    const assets = raw.prepare(
+      `SELECT id, type, model_used, provider, task_id, credits_used, is_archived, prompt, parameters FROM assets
+       WHERE ${where} AND file_path != '' AND file_path NOT LIKE '\\_\\_error\\_\\_%' ESCAPE '\\'
+         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.task_id = assets.task_id AND t.status IN ('pending', 'processing', 'failed'))
+       ORDER BY COALESCE(credits_used, 0) DESC, created_at ASC`
+    ).all(...params) as any[]
+
+    let deleted: any[] = []
+    if (!query.search && !query.isFavorite && !query.aspectRatio && !query.tags?.length) {
+      // NOT IN scans assets once; a correlated subquery would scan it per task (task_id has no index)
+      const parts = [
+        "status = 'completed'",
+        'task_id NOT IN (SELECT task_id FROM assets WHERE task_id IS NOT NULL)',
+        '(result_asset_id IS NULL OR result_asset_id NOT IN (SELECT id FROM assets))',
+      ]
+      const taskParams: any[] = []
+      const workspaceId = query.workspaceId || getActiveWorkspaceId()
+      if (workspaceId !== 'all') { parts.push('workspace_id = ?'); taskParams.push(workspaceId) }
+      const types = query.types?.length ? query.types : query.type ? [query.type] : []
+      if (types.length > 0) { parts.push(`type IN (${types.map(() => '?').join(', ')})`); taskParams.push(...types) }
+      deleted = raw.prepare(
+        `SELECT task_id, type, provider, credits_used, payload FROM tasks WHERE ${parts.join(' AND ')}`
+      ).all(...taskParams) as any[]
+    }
+
+    const parse = (json: any) => { try { return JSON.parse(json || '{}') || {} } catch { return {} } }
+    const parsed = [
+      ...assets.map((row) => ({ row, p: parse(row.parameters), isDeleted: false })),
+      ...deleted.map((row) => ({ row, p: parse(row.payload), isDeleted: true })),
+    ]
+
+    // Reference lengths are rarely stored on the reference itself: look them up on its asset
+    const list = (v: any): any[] => (Array.isArray(v) ? v : [])
+    const refIds = new Set<string>()
+    for (const { p } of parsed) {
+      for (const r of [...list(p.videoRefs), ...list(p.audioRefs)]) if (r?.assetId && !(Number(r.duration) > 0)) refIds.add(r.assetId)
+    }
+    const refSeconds = new Map<string, number>()
+    const ids = [...refIds]
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500)
+      const rows = raw.prepare(`SELECT id, duration, parameters FROM assets WHERE id IN (${chunk.map(() => '?').join(', ')})`).all(...chunk) as any[]
+      for (const r of rows) refSeconds.set(r.id, Number(r.duration) || Number(parse(r.parameters).duration) || 0)
+    }
+
+    return parsed.map(({ row, p, isDeleted }) => {
+      const seconds = (refs: any[]) => refs.map((r) => Number(r?.duration) > 0 ? Number(r.duration) : refSeconds.get(r?.assetId) || 0)
+      const videoSeconds = seconds(list(p.videoRefs))
+      const audioSeconds = seconds(list(p.audioRefs))
+      const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+      const scenes = p.multiShots ? list(p.multiPrompt).map((x: any) => Number(x?.duration) || 0) : []
+      const text = String((isDeleted ? p.prompt : row.prompt) || '')
+      return {
+        id: isDeleted ? row.taskId : row.id,
+        type: row.type,
+        modelUsed: (isDeleted ? p.model : row.modelUsed) || '',
+        provider: isDeleted ? (row.provider === 'openfield' ? 'kie' : row.provider) : row.provider || p.provider || '',
+        taskId: row.taskId || null,
+        creditsUsed: Number(row.creditsUsed) || 0,
+        isArchived: !!row.isArchived,
+        isDeleted,
+        params: {
+          resolution: p.resolution || undefined,
+          aspectRatio: p.aspectRatio || p.aspect_ratio || undefined,
+          duration: Number(p.duration) || undefined,
+          sound: p.sound,
+          draft: p.draft === true,
+          quality: p.quality || undefined,
+          pvMode: p.pvMode || undefined,
+          multiSceneSeconds: scenes.length > 0 ? scenes : undefined,
+          imageCount: list(p.imageRefs).length,
+          inputVideoSeconds: sum(videoSeconds),
+          audioRefSeconds: sum(audioSeconds),
+          wordCount: text.trim().split(/\s+/).filter(Boolean).length,
+          unknownVideoSeconds: videoSeconds.includes(0),
+          unknownAudioSeconds: audioSeconds.includes(0) || (audioSeconds.length === 0 && !!(p.audioUrl || p.audioBase64)),
+        },
+      }
+    }).filter((r) => !r.isDeleted || !query.modelsUsed || query.modelsUsed.includes(r.modelUsed))
   }
 
   getRecentAssets(limit = 20, workspaceId?: string) {

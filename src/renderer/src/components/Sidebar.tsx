@@ -15,6 +15,7 @@ import {
   KeyRound,
   GalleryHorizontalEnd,
   BookText,
+  Globe,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
@@ -34,6 +35,7 @@ import {
 const NAV_ITEMS: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: 'library', label: 'Playground', icon: Sparkles },
   { page: 'canvas', label: 'Canvas', icon: Frame },
+  { page: 'worlds', label: 'Worlds', icon: Globe },
   { page: 'voice', label: 'Voice Generation', icon: Mic },
   { page: 'music', label: 'Music Generation', icon: AudioLines },
   { page: 'elements', label: 'Elements', icon: Shapes },
