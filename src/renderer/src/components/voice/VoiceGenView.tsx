@@ -1261,10 +1261,10 @@ export function VoiceGenView({
                 onClick={handleGenerate}
                 disabled={!canGenerate}
                 title={blocker || (isVcMode ? 'Cambiar voz' : 'Generar (Ctrl + Enter)')}
-                className="flex-shrink-0 aspect-square w-16 h-16 p-1 flex flex-col items-center justify-center gap-1 bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-xl font-medium transition-all active:scale-[0.97]"
+                className="flex-shrink-0 h-10 pl-3.5 pr-4 flex items-center justify-center gap-2 bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-pill text-sm font-medium transition-colors active:scale-[0.98]"
               >
-                {isGenerating ? <Loader size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                <span className="text-[10px] leading-none opacity-90">{isGenerating ? 'Generando' : 'Generar'}</span>
+                {isGenerating ? <Loader size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                <span className="leading-none">{isGenerating ? 'Generando' : 'Generar'}</span>
               </button>
             </div>
           </div>

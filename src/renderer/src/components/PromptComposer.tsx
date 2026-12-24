@@ -3775,17 +3775,19 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               {/* Right side: Generate button */}
               <div className="self-end shrink-0">
                 <button onClick={handleGenerate} disabled={disabled || (hostAllowEmpty ? false : mode === 'audio' ? !prompt.trim() : (showRefsModal ? !prompt.trim() || (!imageRefEntries.some(e => e.base64) && !imageBase64 && refs.length === 0) : (multiShots ? !multiPrompt.some(s => s.prompt.trim()) || multiPrompt.reduce((a, x) => a + x.duration, 0) > 15 : (isFFLF ? (!prompt.trim() && !firstFrameBase64 && !(isMachgen && lastFrameBase64)) : (isAiInfluencer ? false : isMotionTransfer ? (!hasVideoRef || (!hasImageRef && !imageBase64 && !imageRefEntries.some(e => e.base64))) : isHiggsfield ? !prompt.trim() : (isPVideo || isPVideo2Pro) ? !prompt.trim() : (isReplicate ? (!prompt.trim() && !imageBase64 && !refs.some(r => r.mime.startsWith('audio/')) && !refs.some(r => r.mime.startsWith('video/'))) : !prompt.trim() && !imageBase64 && !firstFrameBase64 && refs.length === 0))))))}
-                  className={`flex-shrink-0 aspect-square flex flex-col items-center justify-center gap-0.5 ${iconOnlyGenerate ? 'w-10 h-10 p-0' : 'w-16 h-16 p-1'} bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-full text-sm font-medium transition-all active:scale-[0.97] cursor-pointer`}
+                  className={`flex-shrink-0 flex items-center justify-center h-10 ${iconOnlyGenerate ? 'w-10 p-0' : 'gap-2 pl-3.5 pr-4'} bg-brand hover:bg-brand-hover disabled:bg-brand/50 disabled:cursor-not-allowed text-on-brand rounded-pill text-sm font-medium transition-colors active:scale-[0.98] cursor-pointer`}
                   title="Generar">
                   {iconOnlyGenerate ? (
                     <Sparkles size={16} />
                   ) : (
                     <>
-                      <span className="flex items-center justify-center gap-1 leading-none">
-                        <Sparkles size={13} />
-                        {host?.cost == null && <span className="text-xs font-semibold leading-none">{totalCredits}</span>}
-                      </span>
-                      <span className="text-[10px] opacity-80 leading-none">
+                      <Sparkles size={15} />
+                      <span className="leading-none">Generar</span>
+                      {/* Cost rides inside the button, set apart by a hairline, so the price is read before the click */}
+                      <span
+                        className="ml-0.5 border-l border-on-brand/30 pl-2 font-mono text-xs leading-none tabular-nums opacity-90"
+                        title={host?.cost == null ? `${totalCredits} créditos` : undefined}
+                      >
                         ${(host?.cost ?? totalDollars).toFixed(host?.cost != null && host.cost < 0.1 ? 3 : 2)}
                       </span>
                     </>
