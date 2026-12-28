@@ -790,6 +790,12 @@ export function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
     `)
 
+    // Migration: estimated cost in USD, for providers that report none (credits_used wins when set).
+    // On the task too, so a deleted asset keeps its cost.
+    for (const table of ['assets', 'tasks']) {
+      try { raw.exec(`ALTER TABLE ${table} ADD COLUMN cost_estimate REAL`) } catch {}
+    }
+
     // Migrate legacy task tables into unified tasks table (one-time)
     const tasksDone = raw.prepare("SELECT value FROM settings WHERE key = 'tasksUnifiedV1Done'").get() as any
     if (!tasksDone) {

@@ -63,6 +63,8 @@ export interface GenerationCostRow {
   taskId: string | null
   /** Credits reported or computed when it finished; 0 = never recorded */
   creditsUsed: number
+  /** USD stored by saveCostEstimates; null = never estimated */
+  costEstimate: number | null
   isArchived: boolean
   /** The asset was deleted: only its task remains */
   isDeleted: boolean
@@ -181,7 +183,7 @@ export class AssetManager {
     const { where, params } = this.buildWhere({ ...query, generatedOnly: true }, true)
     // Recorded credits first: with several outputs per task, only the first row is priced
     const assets = raw.prepare(
-      `SELECT id, type, model_used, provider, task_id, credits_used, is_archived, prompt, parameters FROM assets
+      `SELECT id, type, model_used, provider, task_id, credits_used, cost_estimate, is_archived, prompt, parameters FROM assets
        WHERE ${where} AND file_path != '' AND file_path NOT LIKE '\\_\\_error\\_\\_%' ESCAPE '\\'
          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.task_id = assets.task_id AND t.status IN ('pending', 'processing', 'failed'))
        ORDER BY COALESCE(credits_used, 0) DESC, created_at ASC`
@@ -201,7 +203,7 @@ export class AssetManager {
       const types = query.types?.length ? query.types : query.type ? [query.type] : []
       if (types.length > 0) { parts.push(`type IN (${types.map(() => '?').join(', ')})`); taskParams.push(...types) }
       deleted = raw.prepare(
-        `SELECT task_id, type, provider, credits_used, payload FROM tasks WHERE ${parts.join(' AND ')}`
+        `SELECT task_id, type, provider, credits_used, cost_estimate, payload FROM tasks WHERE ${parts.join(' AND ')}`
       ).all(...taskParams) as any[]
     }
 
@@ -239,6 +241,7 @@ export class AssetManager {
         provider: isDeleted ? (row.provider === 'openfield' ? 'kie' : row.provider) : row.provider || p.provider || '',
         taskId: row.taskId || null,
         creditsUsed: Number(row.creditsUsed) || 0,
+        costEstimate: row.costEstimate ?? null,
         isArchived: !!row.isArchived,
         isDeleted,
         params: {
@@ -259,6 +262,33 @@ export class AssetManager {
         },
       }
     }).filter((r) => !r.isDeleted || !query.modelsUsed || query.modelsUsed.includes(r.modelUsed))
+  }
+
+  /**
+   * Stores estimated costs (USD), priced by the renderer, which owns the catalog. Without
+   * `overwrite` only the missing ones are filled, so a later price change does not alter them.
+   * Never touches credits_used, the real cost.
+   */
+  saveCostEstimates(items: { id: string; taskId: string | null; isDeleted: boolean; dollars: number }[], overwrite = false): number {
+    const raw = getRawDb()
+    const guard = overwrite ? '' : ' AND cost_estimate IS NULL'
+    const asset = raw.prepare(`UPDATE assets SET cost_estimate = ? WHERE id = ?${guard}`)
+    const task = raw.prepare(`UPDATE tasks SET cost_estimate = ? WHERE task_id = ?${guard}`)
+    let saved = 0
+    raw.exec('BEGIN IMMEDIATE')
+    try {
+      for (const { id, taskId, isDeleted, dollars } of items) {
+        if (!Number.isFinite(dollars) || dollars <= 0) continue
+        const inAsset = isDeleted ? 0 : asset.run(dollars, id).changes
+        const inTask = taskId ? task.run(dollars, taskId).changes : 0
+        if (inAsset || inTask) saved++
+      }
+      raw.exec('COMMIT')
+    } catch (err) {
+      raw.exec('ROLLBACK')
+      throw err
+    }
+    return saved
   }
 
   getRecentAssets(limit = 20, workspaceId?: string) {

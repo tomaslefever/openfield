@@ -925,11 +925,14 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
         // (t2v / reference / first-last frame / edit / extend) is inferred upstream unless the
         // renderer id carries /edit or /extend.
         // Seedance 2.6 (docs.apimart.ai/en/api-reference/videos/seedance-2-6/generation) takes the
-        // same request, without draft mode or 480p.
-        const is26 = apiModel === 'seedance-2-6'
-        const sd = is26 ? 'Seedance 2.6' : 'Seedance 2.5'
+        // same request, without draft mode or 480p. 2.6 Flash has 480p, but no 4k and fewer references.
+        const isFlash = apiModel === 'seedance-2-6-flash'
+        const is26 = apiModel === 'seedance-2-6' || isFlash
+        const sd = isFlash ? 'Seedance 2.6 Flash' : is26 ? 'Seedance 2.6' : 'Seedance 2.5'
+        const maxImages = isFlash ? 10 : 30
+        const maxClips = isFlash ? 5 : 10
         if (is26 && (payload?.draft === true || payload?.draftSourceTaskId)) {
-          throw new Error('Seedance 2.6 (APIMart) todavía no tiene modo borrador: usa Seedance 2.5 para borradores.')
+          throw new Error(`${sd} (APIMart) todavía no tiene modo borrador: usa Seedance 2.5 para borradores.`)
         }
 
         // Final of a draft: only the draft's task id plus the fields a final may set. Prompt,
@@ -955,11 +958,11 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
           ...(media.firstFrame ? [{ url: media.firstFrame, role: 'first_frame' }] : []),
           ...(media.lastFrame ? [{ url: media.lastFrame, role: 'last_frame' }] : []),
         ]
-        if (media.images.length + frames.length > 30) throw new Error(`${sd} admite como máximo 30 imágenes.`)
-        if (media.videos.length > 10) throw new Error(`${sd} admite como máximo 10 videos de referencia (30 s en total).`)
-        if (media.audios.length > 10) throw new Error(`${sd} admite como máximo 10 audios de referencia (30 s en total).`)
+        if (media.images.length + frames.length > maxImages) throw new Error(`${sd} admite como máximo ${maxImages} imágenes.`)
+        if (media.videos.length > maxClips) throw new Error(`${sd} admite como máximo ${maxClips} videos de referencia (30 s en total).`)
+        if (media.audios.length > maxClips) throw new Error(`${sd} admite como máximo ${maxClips} audios de referencia (30 s en total).`)
 
-        const resolution = isDraft ? '480p' : resStr.includes('4k') ? '4k' : resStr.includes('1080') ? '1080p' : resStr.includes('480') && !is26 ? '480p' : '720p'
+        const resolution = isDraft ? '480p' : resStr.includes('4k') && !isFlash ? '4k' : resStr.includes('1080') ? '1080p' : resStr.includes('480') && (!is26 || isFlash) ? '480p' : '720p'
         // Edit follows the source video's length (-1); everything else is 4-30 s
         const duration = isEdit ? -1 : clampInt(payload?.duration, 4, 30, 5)
         // First/last-frame, edit and extend jobs only accept "adaptive". With a video or audio

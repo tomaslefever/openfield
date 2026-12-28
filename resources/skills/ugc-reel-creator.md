@@ -67,6 +67,37 @@ Natural, physically plausible motion, real <animal/person> behavior. People act 
 - Test the first shot alone; if identity and composition hold, queue the rest.
 - Review each clip with a contact sheet. Typical misses: the character walks past the door instead of entering, accessories change color, a neighbouring shop sign appears. Cut around them in the edit when possible; regenerate only what the edit cannot hide.
 
+## Selfie creator (a person talking to their own phone)
+
+Use this when the creator films themselves (story, routine, product in use) instead of being filmed by someone. The creator is an invented adult, or the user from their own selfie. For another real person, get consent first (avatar-creator covers a cloned voice).
+
+**1. Creator portrait.** One vertical front-camera selfie, which becomes the identity reference (make the sheet from it if the creator will return). Write it in this order:
+
+- **Framing**: arm's length, slightly above or at eye level, top of the head to mid-chest, part of the arm at the edge, phone never visible.
+- **Face with concrete features**: age as an adult with mature bone structure, skin tone and undertone, face shape, nose, lips, eyes, brows, and two or three **identifying marks** (a mole, freckles, a small blemish). They are what lets you check later that it is still the same person.
+- **Skin**: visible pores, uneven tone, faint shadows under the eyes, asymmetry, muted catchlights. No smoothing, no glossy or dewy finish.
+- **Everyday clothes and room**: plain garment, door, wall, soft window light.
+- **Phone look**: deep focus with no background blur, flat exposure, slight noise and compression. No studio light, no cinematic look, no text.
+
+**2. Product** (optional). Real photos when it exists. For an invented one, a clean front view: exact shape, material, cap, and each printed text in quotes with its position, plus "no other text". One soft light, neutral background.
+
+**3. Video.** References: creator first, then product. What makes it read as real is a clip that seems to come **from the middle of a longer video**:
+
+```
+A clip from the middle of a longer, unedited phone front-camera video, vertical. <One continuous take, no cuts | a few plain jump cuts between steps>. It starts mid-sentence and ends mid-thought.
+The person from Image 1: same face, same bare skin with visible pores, same <hair, marks>. <Where they sit, how the phone is held or propped; the phone is never visible>. <Plain light>. Behind them, all in focus: <three to five ordinary objects of a lived-in room>.
+<Attitude in one line: who they are talking to and why>. They look mostly at their own image on the screen, sometimes away while finding a word. They say, unevenly: "<line with one filler, a pause and a restart>". On "<word>" <small gesture>; on "<word>" <another one>.
+Small real movements all the time: <the picture drifts with the hand>, weight shifts, blinks, a swallow. Nothing is posed and nothing is held.
+Sound is only the phone microphone: <voice, breaths, clothes, a distant noise>. No music, no added effects.
+Ordinary phone footage: deep focus, flat exposure, slight noise and compression, skin not smoothed, no filter, no captions.
+```
+
+- **Product routine**: phone propped and still, one action per jump cut: product close to the lens (same shape, color and lettering as Image 2) → open and pour → apply → close look at the result → small closing gesture. Without speech, say so and describe the sounds of the object.
+- **Keep the last three blocks** (small movements, phone sound, phone look) when changing creator, place or line: they carry the realism.
+- **Write speech as it is spoken** in the language and country of the piece, with its own fillers. A clean advertising sentence breaks the illusion.
+- Check the marks on the face, the product lettering in every shot and that any visible effect of the product is honest.
+- **Honesty.** The creator is not a customer. Do not write a testimonial of an experience nobody had, nor results the brand cannot back up; use demonstration, routine or humor. Publish with the platform's AI label.
+
 ## Step 5. Edit and export
 
 timeline_create (aspect 9:16) → timeline_add_clips in story order with in/out trims (cut before a defect, e.g. end the arrival before the character walks past the door) → fade_in 0.3 s on the first clip, fade_out 0.6 s on the last, hard cuts in between (they feel phone-shot) → keep each clip's ambient audio. out cannot exceed the real clip length (a "6 s" clip can be 5.88 s). timeline_export → timeline_export_status, then verify the file (1080×1920, 30 fps, AAC). Offer music, captions or an end card with the logo as next steps.
@@ -74,6 +105,10 @@ timeline_create (aspect 9:16) → timeline_add_clips in story order with in/out 
 ## Step 6. Cost report
 
 When the piece is done, report API cost from the catalog prices (get_service_models) and the generations of the workspace (list_assets generated_only, plus archived). Failed tasks rejected by the provider (403/402) are not charged. Reference prices (MachGen, Nov 2026): Nano-Banana-2.1 2K USD 0.048, 4K USD 0.089; MiniMax-H3 768p USD 0.04/s. Claude usage is not included.
+
+## Credits
+
+The selfie creator section is adapted from "Cómo hacer tu propio creador de UGC con IA" by @cicino1919 (Higgsfield blog, December 2026), rewritten for Openfield. Not tested here yet.
 
 ## What did not work (avoid)
 

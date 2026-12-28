@@ -99,6 +99,7 @@ One block per scene with its time range and the voice-over line it covers, then 
 - **Action**: only what is seen, with verbs. Who, where, doing what, what changes inside the shot.
 - **Camera**: framing, height, movement and its motivation, in the vocabulary of the style. One move per shot.
 - **Gen.**: **I2V** from an approved first frame · **REF** with character, product and location references · **CHAIN** the last frame of one take opens the next · **SHOOT** real footage · **STOCK**.
+- **Ready or not**: a shot without size and angle, action, line (or "no line") and seconds is not ready to generate.
 - **Risk**: **L**ow, **M**edium, **H**igh. Every M or H shot carries its **plan B** in writing (split into two cuts, change the angle, solve it in the edit). Usual risks: hands, readable text, crowds, long oners, plus the ones the style lists.
 
 After each scene, one line for the **transition** into the next (cut, match cut, light wipe, whip) and one for **sound**. Transitions are designed here, not in the edit.
@@ -118,7 +119,8 @@ If the piece uses an editing device with its own structure (a burst of fast cuts
 
 - **Recurring characters**: a character sheet each, before any frame, in the form the style asks for.
 - **Product**: real photos whenever they exist.
-- **Locations**: an empty view of each location that repeats.
+- **Locations**: an empty view of each location that repeats, at a three-quarter angle, with a light source you can point at and one large landmark to block against. Add the reverse view when the scene has shot / reverse shot.
+- **Objects** seen in more than two shots: an image each.
 - **Must come from the shoot or the client**: an explicit list of what the model must not invent (exact colors, interiors, mechanical parts, logos, packaging).
 - Fix one **reference order** and use it in every prompt (e.g. 1 product, 2 product detail, 3 location, 4 character, 5 look pilot), so each prompt can name them without ambiguity.
 
@@ -140,7 +142,7 @@ A numbered list of the decisions that need a yes: every **[PROPOSAL]**, the narr
 2. **Look pilot frame.** Pick the shot that best represents the piece, generate it and get it approved before anything else. Once approved it joins every other frame as a *look* reference. It is a reference, never the first frame of a clip.
 3. **Small batches**: one scene or four to six frames at a time, one generation per frame on the first pass. Check continuity between neighbors (light, wardrobe, camera side) before the next batch.
 4. **Two resolution steps**: low resolution to validate composition; only approved frames are redone at the resolution used as a video reference.
-5. **One change at a time.** A failed frame gets one targeted change and a regeneration of that frame only. The same defect across several batches means the shot or the reference is wrong: use the plan B.
+5. **One change at a time, from the original.** A failed frame gets one targeted change and a regeneration of that frame only. Never edit an already edited frame: each full pass wears down skin and texture. The same defect across several batches means the shot or the reference is wrong: use the plan B.
 
 **Frame prompt** = the shot's action and camera + the references named in the fixed order + the continuity facts that apply + the look and fidelity blocks at the end. English, positive phrasing, only what is visible.
 
@@ -161,7 +163,7 @@ A numbered list of the decisions that need a yes: every **[PROPOSAL]**, the narr
 - Every shot has action, camera, generation mode and risk?
 - Every medium or high risk shot has a plan B?
 - A written transition between every pair of scenes?
-- Every recurring character, product and location has its reference?
+- Every recurring character, product, location and object seen in more than two shots has its reference?
 - Continuity facts written and verifiable?
 - Everything beyond the script marked **[PROPOSAL]** and listed under approvals?
 - Style and level agreed, and the style file read?

@@ -10,7 +10,7 @@ import { getActiveWorkspaceId, getWorkspace, listWorkspaces, ensureWorkspaceDirs
 import { getProviderQueue } from '../task-recovery'
 import { normalizeProvider, routeModelToProvider, type QueueProvider } from '../provider-router'
 import { notifyAssetsChanged, notifyAssetUpdated } from '../../ipc/assets'
-import { requireLibraryCheck } from './library-gate'
+import { requireCreationGuidance, requireSkill } from './library-gate'
 import { IMAGE_MODELS } from '../kie/models'
 import { pVideo2Kind, routePVideo2Model } from '../pruna/inputs'
 import { KIE_SEED_AUDIO_T2A, KIE_SEED_AUDIO_V2A, KIE_SEED_AUDIO_DUBBING, KIE_SEED_AUDIO_SEPARATION, SEED_AUDIO_LANGUAGES, normalizeSeedAudioLanguage } from '../kie/seed-audio'
@@ -612,6 +612,7 @@ export function getGenerationTools(): McpTool[] {
       description: [
         'Queue a new image or video generation (uses API credits), like the Playground composer.',
         'Write the prompt from a prompt-library template (search_prompt_library → get_library_prompt) adapted to the brief; without a recent library check the first call is refused once with the closest templates.',
+        'Read the skill of the model or piece first with get_skill (Seedance → seedance-2-5-prompt-writer, HappyWan → happywan-prompt-writer, lip-sync or avatar → avatar-creator; UGC, storyboard, film, shorts, motion design → their own); otherwise the first call is refused once with the skill to read.',
         'References: pass existing asset ids in reference_asset_ids (images, videos or audio), and/or reuse_references_from to copy every reference and frame of a previous generation ("use the references of the previous image" → reuse_references_from: "latest").',
         'count > 1 queues that many independent variants (e.g. 4 to let the user choose one; then wait_for_tasks with preview: true).',
         'Returns task ids and placeholder asset ids; poll get_task or call wait_for_tasks.',
@@ -643,7 +644,7 @@ export function getGenerationTools(): McpTool[] {
       handler: async (args) => {
         const type = str(args.type, 'image')
         if (type === 'video') requireVideoModelConfirmation(args, str(args.model), 'this video')
-        requireLibraryCheck(str(args.prompt), type === 'video' ? 'video' : 'image', str(args.model))
+        requireCreationGuidance(str(args.prompt), type === 'video' ? 'video' : 'image', str(args.model))
         const count = Math.floor(num(args.count, 1))
         if (count > 4) throw new ToolInputError('count must be between 1 and 4')
         const provider = routeModelToProvider(str(args.model), optStr(args.provider))
@@ -727,6 +728,8 @@ export function getGenerationTools(): McpTool[] {
         const gen = loadGeneration(source)
         if (!gen) throw new ToolInputError(`Asset '${source.id}' was ${source.modelUsed === 'upload' ? 'uploaded' : 'imported'}, not generated — there is nothing to recreate`)
         if (gen.type === 'video') requireVideoModelConfirmation(args, str(args.model, gen.payload?.model), 'recreating this video')
+        // A new prompt or model is new writing; an exact repeat is not
+        if (args.prompt !== undefined || args.model) requireSkill(str(args.prompt, gen.payload?.prompt), str(args.model, gen.payload?.model))
 
         const { payload, droppedRefs } = prepareForResubmit(gen.payload)
         if (args.keep_references === false) removeReferences(payload, extractReferences(payload, false).map(r => r.assetId!).filter(Boolean))

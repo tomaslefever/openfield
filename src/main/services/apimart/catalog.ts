@@ -440,6 +440,34 @@ export const APIMART_VIDEO_MODELS: ApimartModelDef[] = [
     builder: 'seedance-2.5',
   },
   {
+    // docs.apimart.ai/en/api-reference/videos/seedance-2-6-flash/generation (2026-12-26): same
+    // request as Seedance 2.6 (no draft mode), with 480p and without 4k; 10 images, 5 videos and
+    // 5 audios of 30 s total.
+    id: 'seedance-2-6-flash',
+    name: 'seedance-2-6-flash',
+    category: 'ByteDance',
+    type: 'video',
+    supportedTasks: ['T2V', 'I2V', 'FFLF', 'R2V', 'EDIT', 'EXTEND'],
+    durationMax: 30,
+    durationOptions: secs(4, 30),
+    resolutions: ['480p', '720p', '1080p'],
+    aspectRatios: ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportsAudio: true,
+    supportsAudioRef: true,
+    supportsVideoRef: true,
+    // apimart.ai/model/seedance-2-6-flash (2026-12-26), Gold tier (list is 25% more at 480p), per
+    // output second. With a reference video: (reference + output seconds) × the -input rate.
+    // Pre-charge estimates: the task settles by output tokens
+    pricing: [
+      { resolution: '480p', cost: 0.0399, costWithVideoInput: 0.0246 },
+      { resolution: '720p', cost: 0.0812, costWithVideoInput: 0.0484 },
+      { resolution: '1080p', cost: 0.1633, costWithVideoInput: 0.0972 },
+    ],
+    unit: 's',
+    apiModel: 'seedance-2-6-flash',
+    builder: 'seedance-2.5',
+  },
+  {
     // MAGI-2 (Sand AI, announced 2026-11-24): docs.apimart.ai/es/api-reference/videos/magi-2/generation.
     // Always 1080p, 4-30 s, native audio. t2v, image-to-video (first + optional last frame) or
     // references (10 images, 5 videos / 5 audios of 30 s total). No edit / extend.

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Box, ChevronDown, Search, X } from 'lucide-react'
+import { Box, ChevronDown, RefreshCw, Search, X } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { formatUsd, type CostSummary, type ModelCost } from '../../lib/generation-cost'
 
@@ -15,7 +15,7 @@ function Row({ label, value, strong }: { label: ReactNode; value: ReactNode; str
 const generations = (n: number) => `${n.toLocaleString('es-CL')} ${n === 1 ? 'generación' : 'generaciones'}`
 
 /** Total generation cost of the current filters, with its breakdown on click */
-export function GenerationCostPill({ summary, failed, archived, deleted, showArchived, scope }: {
+export function GenerationCostPill({ summary, failed, archived, deleted, showArchived, scope, recalculating, onRecalculate }: {
   /** null while loading */
   summary: CostSummary | null
   failed: boolean
@@ -25,6 +25,8 @@ export function GenerationCostPill({ summary, failed, archived, deleted, showArc
   showArchived: boolean
   /** What is being added up, e.g. "Videos · Seedance 2.5" */
   scope: string
+  recalculating: boolean
+  onRecalculate: () => void
 }) {
   if (!summary) {
     return (
@@ -63,7 +65,7 @@ export function GenerationCostPill({ summary, failed, archived, deleted, showArc
         </div>
         <div className="space-y-1.5 border-t border-hairline pt-3">
           <Row label="Coste registrado" value={formatUsd(summary.recorded)} />
-          <Row label="Estimado con tarifas actuales" value={formatUsd(summary.estimated)} />
+          <Row label="Estimado por tarifa" value={formatUsd(summary.estimated)} />
         </div>
         {outside > 0 && (
           <div className="space-y-1.5 border-t border-hairline pt-3">
@@ -78,6 +80,17 @@ export function GenerationCostPill({ summary, failed, archived, deleted, showArc
             {summary.partialCount > 0 && <p>{generations(summary.partialCount)} con una referencia de duración desconocida: su coste estimado puede variar.</p>}
           </div>
         )}
+        <div className="space-y-1.5 border-t border-hairline pt-3">
+          <button
+            onClick={onRecalculate}
+            disabled={recalculating}
+            className="flex items-center gap-1.5 text-xs text-ink hover:underline disabled:opacity-50 disabled:no-underline"
+          >
+            <RefreshCw size={12} className={recalculating ? 'animate-spin' : ''} />
+            {recalculating ? 'Recalculando…' : 'Recalcular estimados'}
+          </button>
+          <p className="text-meta text-ink-muted">Todo el proyecto, con las tarifas de hoy. El coste registrado no cambia.</p>
+        </div>
       </PopoverContent>
     </Popover>
   )

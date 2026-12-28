@@ -52,10 +52,11 @@ export const MODEL_TAGS: Record<string, { label: string; kind: PromptKind }> = {
   hailuo: { label: 'Hailuo', kind: 'video' },
   wan: { label: 'Wan', kind: 'video' },
   runway: { label: 'Runway', kind: 'video' },
+  muse: { label: 'Muse Video', kind: 'video' },
 }
 
 export const ALL_IMAGE_MODELS = ['nano-banana', 'seedream', 'gpt-image', 'flux', 'qwen-image']
-export const ALL_VIDEO_MODELS = ['veo', 'kling', 'seedance', 'sora', 'hailuo', 'wan', 'runway']
+export const ALL_VIDEO_MODELS = ['veo', 'kling', 'seedance', 'sora', 'hailuo', 'wan', 'runway', 'muse']
 
 /** Kinds of piece a prompt produces (several per prompt) */
 export const PROMPT_TYPES: Record<string, string> = {

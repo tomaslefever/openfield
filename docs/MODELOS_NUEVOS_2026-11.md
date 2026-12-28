@@ -1029,7 +1029,7 @@ docs.apimart.ai/en/api-reference/videos/seedance-2-6/generation y apimart.ai/mod
 | APIMart | **Integrado** | `seedance-2-6` (el id con punto, `seedance-2.6`, responde «Model not found») | 0,2527 / 0,6221 / 1,0109; con video de referencia 0,1512 / 0,3742 / 0,6221 sobre (referencia + salida) |
 | fal | **Integrado** (19-dic) | `bytedance/seedance-2.6/text-to-video`, `…/image-to-video`, `…/reference-to-video` | ≈ 0,488 / 1,205 / 1,944 a 16:9 (se cobra por tokens); con video de referencia ≈ 0,294 / 0,719 / 1,205 sobre (referencia + salida) |
 | Replicate | **Integrado** (19-dic) | `bytedance/seedance-2.6` (720p y 4K, sin 1080p) y `bytedance/seedance-2.6-flash` (720p y 1080p) | 2.6: 0,2527 / — / 1,22. Flash: 0,1015 / 0,2041. Con video de referencia la salida completa pasa a 1,0584 / 5,08 (2.6) y 0,4234 / 0,8506 (Flash); los segundos de entrada no se cobran |
-| APIMart Flash | Pendiente | `seedance-2-6-flash` aparece en la web, pero sin precio ni documentación al 19-dic-2026 | |
+| APIMart Flash | **Integrado** (26-dic) | `seedance-2-6-flash` (480p, 720p y 1080p, sin 4K) | 480p: 0,0399. 720p / 1080p: 0,0812 / 0,1633. Con video de referencia 0,0246 / 0,0484 / 0,0972 sobre (referencia + salida). Hasta 10 imágenes, 5 videos y 5 audios |
 | KIE, MachGen | No está | Sin resultados al 19-dic-2026 | |
 
 Es un 17 % más caro que Seedance 2.5 en APIMart (0,216 / 0,5346 / 0,8609). Un clip de 10 s sin
@@ -1055,6 +1055,8 @@ referencias sale a unos $2,53 a 720p, $6,22 a 1080p y $10,11 a 4K.
   video, cualquier referencia a `reference-to-video`, y si no, texto.
 - **Replicate**: «Seedance 2.6 (Replicate)» y «Seedance 2.6 Flash (Replicate)». En la app los ids
   llevan el prefijo `replicate/` para que no los capture otra regla de `bytedance/`.
+- **APIMart Flash**: «Seedance 2.6 Flash (APIMart)», con el mismo constructor y ruteo que 2.6. Es la
+  única versión de 2.6 con 480p.
 - **Comparador de precios**: familia «Seedance 2.6», con APIMart, fal y Replicate. APIMart es el
   más barato a 1080p y 4K; en Replicate un video de referencia cuadruplica la tarifa.
 - **Modo borrador**: no existe en ningún proveedor. Flash es solo la variante barata, sin paso de
@@ -1162,3 +1164,23 @@ una imagen, se paga un viaje y se recorre con teclado, mouse y texto. Probado so
   después de reabrir la app. Queda en el workspace del mundo.
 - **Por confirmar en vivo**: servidor que entrega fal, controles, si 1.5 permite pausar y si la pausa
   consume tiempo, y cuánto tarda la grabación.
+
+## FLUX Video Upscaler V2: más proveedores (26-dic-2026)
+
+Precios por segundo de salida a 16:9. BFL cobra por megapíxel-segundo (1 MP = 1024 × 1024): $0,035 Precise y
+$0,05 Creative. Ninguna llamada pagada todavía.
+
+| Proveedor | Id | Precise 1080p / 2K / 4K | Creative 1080p / 2K / 4K | En Openfield |
+|---|---|---|---|---|
+| Replicate | `black-forest-labs/flux-video-upscale-v2` | $0,069 / 0,123 / 0,277 | $0,099 / 0,176 / 0,396 | **Integrado** |
+| fal | `blackforestlabs/flux-video-upscale` | $0,084 / 0,15 / 0,33 | $0,12 / 0,21 / 0,474 | Ya estaba |
+| BFL directo, Runware, OpenRouter | — | igual que Replicate | igual que Replicate | No: misma tarifa, exige otra cola |
+| Krea | — | desde $0,084 | — | No: precio de fal |
+| Cloudflare | `black-forest-labs/flux-video-upscale` | el doble ($0,07 por MP-s) | el doble ($0,10 por MP-s) | No |
+| WaveSpeed | `black-forest-labs/flux-3-video-upscale` | $0,59 fijo | $0,83 fijo | No |
+
+- KIE, APIMart y MachGen no lo listan. Higgsfield no se pudo comprobar.
+- Replicate acepta ×1 (refinar al mismo tamaño); fal empieza en ×1,5.
+- Las dos colas comparten el cálculo en `src/main/services/flux-video-upscale.ts`. Un clip de 704p ahora llega a 4K
+  en Precise (×3), y un origen de más de 2560×1440 se rechaza antes de enviarlo.
+- BFL dice que la tarifa es a 24 fps y sube en proporción; falta ver si Replicate cobra más a 30 fps.

@@ -85,6 +85,8 @@ export function registerAssetsHandlers({ handle }: IpcContext) {
 
   handle('assets:generationCosts', (_e, query?: any) => getAssetManager().queryGenerationCosts(query || {}))
 
+  handle('assets:saveCostEstimates', (_e, items: any[], overwrite?: boolean) => getAssetManager().saveCostEstimates(items || [], overwrite === true))
+
   handle('assets:get', (_e, id: string) => getAssetManager().getAsset(id))
 
   handle('assets:delete', (_e, id: string) => {

@@ -18,6 +18,14 @@ interface Options {
   labelOf: (model: string) => string
 }
 
+/** Stores the estimated costs so they survive price changes. Without `overwrite`, only the missing ones. */
+async function saveEstimates(items: PricedGeneration[], overwrite: boolean) {
+  const changed = items.filter((g) => g.source === 'estimated' && (overwrite ? g.dollars !== g.costEstimate : g.costEstimate == null))
+  if (changed.length === 0) return
+  await (window as any).electronAPI.assets.saveCostEstimates(
+    changed.map(({ id, taskId, isDeleted, dollars }) => ({ id, taskId, isDeleted, dollars })), overwrite)
+}
+
 /**
  * Every generation behind the current filters with its price. Unlike usePagedAssets it is never
  * paginated, and it includes archived and deleted generations (flagged). `items` is null until
@@ -27,6 +35,7 @@ export function useGenerationCosts({ types, search, isFavorite, aspectRatio, ena
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeId)
   const [items, setItems] = useState<PricedGeneration[] | null>(null)
   const [failed, setFailed] = useState(false)
+  const [recalculating, setRecalculating] = useState(false)
   const requestRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -43,8 +52,10 @@ export function useGenerationCosts({ types, search, isFavorite, aspectRatio, ena
     try {
       const rows = await (window as any).electronAPI.assets.generationCosts(query)
       if (request !== requestRef.current) return
-      setItems(priceGenerations(rows, labelOf))
+      const priced = priceGenerations(rows, labelOf)
+      setItems(priced)
       setFailed(false)
+      saveEstimates(priced, false).catch((err) => console.error('[useGenerationCosts] Failed to store costs:', err))
     } catch (err) {
       console.error('[useGenerationCosts] Failed to load costs:', err)
       if (request === requestRef.current) setFailed(true)
@@ -61,6 +72,18 @@ export function useGenerationCosts({ types, search, isFavorite, aspectRatio, ena
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => { if (enabledRef.current) loadRef.current() }, REFRESH_DELAY_MS)
   }, [])
+
+  /** Prices the estimates of the whole workspace again with today's rates, whatever the filters */
+  const recalculate = useCallback(async () => {
+    setRecalculating(true)
+    try {
+      const rows = await (window as any).electronAPI.assets.generationCosts({ types: ['image', 'video'] })
+      await saveEstimates(priceGenerations(rows, labelOf, true), true)
+      await loadRef.current()
+    } finally {
+      setRecalculating(false)
+    }
+  }, [labelOf])
 
   // Another workspace's total must never stay on screen
   useEffect(() => {
@@ -83,5 +106,5 @@ export function useGenerationCosts({ types, search, isFavorite, aspectRatio, ena
     }
   }, [refresh])
 
-  return { items, failed, refresh }
+  return { items, failed, refresh, recalculate, recalculating }
 }

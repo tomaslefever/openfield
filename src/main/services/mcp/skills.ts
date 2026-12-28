@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { app } from 'electron'
 import { type McpTool, ToolInputError, ToolContent, READ_ONLY, str, num, optStr } from './types'
+import { markSkillRead } from './skill-gate'
 
 /**
  * Writing skills the bridge serves to agents: method documents (resources/skills/*.md) that
@@ -13,7 +14,7 @@ import { type McpTool, ToolInputError, ToolContent, READ_ONLY, str, num, optStr 
  * vocabulary onto Openfield's models and tools.
  */
 
-export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator', 'storyboard', 'camera-moves', 'explainer-video'] as const
+export const SKILL_IDS = ['short-drama-screenwriter', 'seedance-2-5-prompt-writer', 'ugc-reel-creator', 'avatar-creator', 'storyboard', 'camera-moves', 'explainer-video', 'film-production', 'talking-video-editor', 'motion-design', 'animated-shorts', 'happywan-prompt-writer', 'image-director'] as const
 export type SkillId = (typeof SKILL_IDS)[number]
 
 const SKILL_TITLES: Record<SkillId, string> = {
@@ -24,6 +25,12 @@ const SKILL_TITLES: Record<SkillId, string> = {
   storyboard: 'Storyboard',
   'camera-moves': 'Camera Moves',
   'explainer-video': 'Explainer Video (code-drawn motion graphics)',
+  'film-production': 'Film Production (assets, control, take diagnosis)',
+  'talking-video-editor': 'Talking Video Editor (real footage)',
+  'motion-design': 'Motion Design (launch videos, UI, trailers)',
+  'animated-shorts': 'Animated Shorts (grey box first)',
+  'happywan-prompt-writer': 'HappyWan Prompt Writer (Wan 4.0)',
+  'image-director': 'Image Director (single images)',
 }
 
 /**
@@ -74,6 +81,11 @@ const EXPLAINER_NOTES = [
   '2. Studio voice: voice_generate, cloned_voice_generate or seed_audio_generate in Openfield (the user\'s production panel may fix the voice model: follow it), then audio_transcribe for word timings and write them to captions.json as [{ start, end, text }].',
   'Write the voice first and time the scenes to it. Then either mix in the engine (`python3 core/audio/mix_master.py --duration <s> --bgm <bed> --events-json events.json --voice voice.wav --out mix.wav`, then renderExplainer with audioPath: "mix.wav"), or render silent and put voice, music and ducking on an Openfield timeline (timeline_add_clips, timeline_autoducking, timeline_add_captions). On-screen text goes in the user\'s language.',
   '',
+  '### Explaining by simulating (continuous zoom and similar)',
+  '- When the idea is about scale or a process, consider ONE unbroken camera move from a familiar start to the end point (a forest to one atom), each level appearing inside the previous one, with a small on-screen scale or label so the viewer always knows where they are. Simulate the thing instead of drawing arrows about it.',
+  '- Keep the science accurate, cite the source and list for the user every place where it was simplified. Look at a still every 2 seconds of the film, not only two or three frames.',
+  '- A photoreal version made with a video model is the library prompt "of:guide-scale-dive"; it cannot hold exact labels, so add those on the timeline or in code. For a story with a character inside the answer: get_skill("animated-shorts").',
+  '',
   '### Into Openfield',
   '- import_asset the MP4 (and its poster) into the active workspace and tag it with update_assets ("explainer,<project>"); cut, caption and export with the timeline_* tools.',
   '- Extract two or three frames with ffmpeg and look at them before delivering, as Step 5 says.',
@@ -115,6 +127,74 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '- Attach the shot\'s approved first frame, character sheets, vehicle or product views and location in reference_asset_ids. The first frame must match where the move STARTS (e.g. the wide view for a drone dive, the hood of the car behind for a transfer).',
   ].join('\n'),
   'explainer-video': EXPLAINER_NOTES,
+  'motion-design': [
+    '## Openfield notes (read first)',
+    '',
+    '- This skill directs; it does not render. Render in code with the engine of get_skill("explainer-video") (its Openfield notes cover setup and Windows) or with Remotion if the project already uses it. Then import_asset the MP4. Code scenes cost USD 0 in generation.',
+    '- The Openfield timeline cuts, layers, keyframes position and zoom, and mixes audio; animated type, UI and 3D are rendered outside and imported.',
+    '- Generated shots (rooms, characters, inserts): references first, then 2 or 3 video models with total cost and wait for the choice; one generation for the first try. The two-mood transition needs a model with first AND last frame (start_frame_asset_id plus the end frame): check get_service_models. It is the case where pinning frames is right. Make the "after" room as one edit of the "before" image. Library prompts: "of:guide-motion-storyboard-frame", "of:guide-room-after", "of:guide-room-transition", "of:guide-vector-element", "of:guide-vector-scene". In code, the explainer engine has a halftone editorial style ready (vox-halftone).',
+    '- Sound: sfx_generate for each hit, music_generate or the user\'s track. When a Blender MCP is connected, real 3D scenes can be built there.',
+  ].join('\n'),
+  'image-director': [
+    '## Openfield notes (read first)',
+    '',
+    '- Decide with this skill, then look for a base in the library (search_prompt_library with type image): "of:guide-sketch-to-photo", "of:guide-editorial-ordinary-place", "of:guide-impossible-space", "of:img-photoreal-candid", "of:fashion-editorial".',
+    '- Models: check get_service_models. Photographic look: Nano Banana, "Soul Cinema (Higgsfield)" or Seedream; long exact text: GPT Image, Ideogram. When unsure, one image in two models and compare with preview_assets, after saying the cost.',
+    '- References go in reference_asset_ids in the order the prompt numbers them. Test at 1K and repeat the chosen one at final size.',
+    '- If the image is a frame of a piece, use get_skill("storyboard", style); if it is a reference (character, place, object, outfit), get_skill("film-production"); if it is a phone selfie, get_skill("ugc-reel-creator").',
+  ].join('\n'),
+  'happywan-prompt-writer': [
+    '## Openfield notes (read first)',
+    '',
+    '- Models: "HappyWan" and "HappyWan Prime" on KIE, fal, APIMart and MachGen; edit and extend variants on KIE, fal and APIMart. In Openfield both stop at 1080p. Read get_service_models for ids and prices, offer 2 or 3 models with the total cost and wait for the choice.',
+    '- References: pass them in reference_asset_ids in the order the prompt numbers them and write "Image 1", "Video 1", "Audio 1". The approved first frame is one more image, never start_frame_asset_id, when there are other references.',
+    '- COST OF THE DRAFT METHOD: input video seconds are billed too, at the rate of the output resolution (Prime: 60 % of it; MachGen does not document it). With the KIE list prices, a 45 s take is about USD 2.25 at 480p and USD 9 at 1080p, but the 1080p final with the draft as reference is about USD 18. So for a 1080p final the method pays off from the third try; for a 720p final, from the fifth. If the first or second draft is already good, compare with a direct 1080p take (different performance) or with upscaling the draft. Always recalculate with current prices.',
+    '- The method was described on Higgsfield and has not been tested here: do the first one with a short clip (about 10 s) before a 45 s take.',
+    '- Verified here (APIMart, standard, 720p, December 2026): 45 s with 7 image references and 8 timed shots, cuts within 0.5 s of the requested time and both sets held; with one image and 9 cuts, mostly followed, but a corkscrew opening move came out almost static. Waiting time from 10 to 30 minutes.',
+    '- The first try of a new prompt is one generation. A complete example to adapt: library prompt "of:guide-happywan-scene". Failed takes: get_skill("film-production", section: "TAKE DIAGNOSIS").',
+    '',
+    CHARACTER_VIDEO_RULES,
+  ].join('\n'),
+  'animated-shorts': [
+    '## Openfield notes (read first)',
+    '',
+    '- Grey box: Three.js rendered locally (the engine of get_skill("explainer-video") can render it) or Blender when a Blender MCP is connected. USD 0 in generation. import_asset the MP4 and put it on a timeline with the voice: it is the animatic, and each finished take replaces its stretch as soon as it is ready.',
+    '- The grey box is the guide for timing and staging, not a reference for the look. This does not contradict the previs of get_skill("film-production", section: "ADVANCED CONTROL"): only when a camera path keeps failing from text is a clean grey clip passed as a video reference, declared for camera and blocking only.',
+    '- Voice: voice_generate, cloned_voice_generate or seed_audio_generate; audio_transcribe for the timings.',
+    '- Recurring characters: the user\'s 4-view sheet in the rules below, once per character. Finished frames: generate with the sheet and the location as references; library prompt "of:guide-short-finished-frame".',
+    '- Video: "Muse Video 2" (KIE, MachGen, fal, APIMart) makes 4 to 30 s at 720p with sound and takes up to 20 images and 5 audios as references, so it fits the one-take route; it has no draft mode. The price per second changes a lot between providers and some prices are promotions: read get_service_models, give the total for the whole film and wait for the choice. Offer 2 or 3 models; the first try is one generation.',
+    '- Ready prompts: "of:guide-one-take-shots" (timed shots), "of:guide-one-take-voice" (over a finished voice), "of:guide-continuous-explainer" (no cuts) and "of:guide-scene-clip" (one scene). Pass the images in the order the prompt numbers them.',
+    '- 720p output: upscale only the final version, after telling the cost.',
+    '',
+    CHARACTER_VIDEO_RULES,
+  ].join('\n'),
+  'talking-video-editor': [
+    '## Openfield notes (read first)',
+    '',
+    '- Bring the recording in with import_asset. Word timings: timeline_autocaptions (call it with estimate_only first, it spends the user\'s credits), then timeline_get with include_words; audio_transcribe gives timed segments.',
+    '- What the timeline does: cuts (timeline_split_clip, timeline_update_clip), push-ins, pans, cards with rounded corners and picture-in-picture (timeline_set_composite with motion keyframes), captions, music with ducking (timeline_set_ducking), export only when the user asks. Keep the recording on its own track with role voice, and inserts on a video track above it at volume 0.',
+    '- What it does not do: cut a person out of a video, titles behind the head, 3D camera or animated type. Render those outside in code (Remotion, or the engine of get_skill("explainer-video")) and bring them back with import_asset, or simplify: title in the empty space, photo as a card. "Remove Background" in the catalog is for still images only.',
+    '- Inserts: generate, with sharp frames of the recording as reference_asset_ids. Offer 2 or 3 video models with the total cost and wait for the choice; the first insert is one generation. Lips over the real audio: pass the exact audio excerpt as reference on a model that accepts it, or a lip-sync model such as "Sync-3 Lipsync (Fal)". Write Seedance prompts with get_skill("seedance-2-5-prompt-writer").',
+    '- Downloading archive photos needs the user\'s OK; keep author, license and link with the asset.',
+  ].join('\n'),
+  'film-production': [
+    '## Openfield notes (read first)',
+    '',
+    '- This skill covers assets, control of difficult shots, diagnosis and finish. The script comes from get_skill("short-drama-screenwriter"), the shot list and frames from get_skill("storyboard", style), Seedance prompts from get_skill("seedance-2-5-prompt-writer") and signature moves from get_skill("camera-moves"). One part at a time: section "LOCATIONS", "SCALE", "CHARACTERS", "WARDROBE", "ADVANCED CONTROL", "TAKE DIAGNOSIS"…',
+    '- Character sheet: the user\'s 4-view layout in the rules below is the default and wins. The three-panel variant cut at the neck is a remedy to PROPOSE when a face drifts in wide shots; make it only if the user agrees, and keep both sheets tagged.',
+    '- Assets: save the approved ones with update_assets tags in a fixed order, "<name>,<character-sheet|location|prop>,<state or direction>,<version>" (e.g. "leo,character-sheet,flamethrower,v2"). In prompts, name references by their load order in reference_asset_ids, not by tag.',
+    '- Image models by job: photographic looks, faces and swatches with "Soul Cinema (Higgsfield)" or "Soul Image 2.0 (Higgsfield)"; layout, clay and edits with "Seedream 5.5" (KIE, up to 3K, or APIMart). Without a Higgsfield key, test a swatch on the models available and compare. Check get_service_models.',
+    '- Production sheet: a Markdown file in the project folder is enough, because generate takes the prompt and the references directly; there is no copy and paste to organize. Clip limits differ by model (Seedance 2.5: 30 s, HappyWan: 45 s): use the real one, not a fixed 20 s.',
+    '- Negatives: where the model or its skill asks for positive phrasing (Seedance), write the pre-flight locks as what must be seen ("each hand holds one cup"), not as a list of exclusions.',
+    '- One-pass edits: to redo an edit, call recreate_generation on the edit that started from the original, or generate with the ORIGINAL asset as the reference, never the last edited version. Masks: mask_asset_id works on KIE with Nano Banana 3 (white = area to edit) and GPT Image 2.6 Flare / Sunburst (transparent = area to edit).',
+    '- Video ID, Prop ID, previs and handheld references are video assets: import_asset when made outside, then reference_asset_ids. Not every model accepts video references, and the number and length allowed vary by model and provider, as may the price: check get_service_models before planning around them. The voice can also go as a separate audio reference.',
+    '- Ready prompts in the library (get_library_prompt): "of:guide-location-three-quarter", "of:guide-location-reverse", "of:guide-location-test-clip", "of:guide-clay-layout", "of:guide-material-swatch", "of:guide-clay-recombine", "of:guide-casting-closeup", "of:guide-video-id", "of:guide-prop-id", for monumental places "of:guide-massive-world" and "of:guide-massive-world-move", for looks "of:guide-outfit-sheet", "of:guide-world-plate", "of:guide-room-to-world" and "of:guide-look-clip", and, only as the agreed remedy, "of:guide-sheet-single-face".',
+    '- Previs: when a Blender MCP is connected, block and render the grey-box there; otherwise use Three.js or ask the user for the clip.',
+    '- Costs: a casting batch, a location test and a video ID are all spending. State the model, the count and the estimated cost, and wait for a yes; the first try of any new video prompt is one generation. Drafts and finals follow the draft-mode rule of the Seedance skill.',
+    '- Edit: put each finished take on the timeline as soon as it is ready (timeline_add_clips). SFX with sfx_generate, music with music_generate or the user\'s track. When a production panel (Kanvid) is connected, its documentation rules the stages and approvals.',
+    '',
+    CHARACTER_VIDEO_RULES,
+  ].join('\n'),
   'short-drama-screenwriter': [
     '## Openfield notes (read first)',
     '',
@@ -127,6 +207,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '- **Video model:** "Seedance 2.5 (MachGen)" is the cheapest route (draft 480p for review takes, then the final). Two voice routes: let Seedance speak the lines with the voice description repeated in each prompt (the skill\'s method), or make the lines with voice_generate / cloned_voice_generate and pass each line\'s audio in reference_asset_ids as the clip\'s lip-sync reference.',
     '- **Camera:** dialogue stays simple (static, slow push). For chases, arrivals, reveals and cliffhangers pick one move from get_skill("camera-moves").',
     '- **@references:** in the prompts, name references in reference_asset_ids load order (@image1, @image2 …) and only the ones on screen in that clip.',
+    '- **Locations and failed takes:** check each location (motivated light, anchor, three-quarter angle, reverse view) and diagnose failed takes with get_skill("film-production").',
     '- **Generate and revise:** a failed take gets one targeted change in its prompt and a regeneration of that clip only (recreate_generation with overrides).',
     '- **Delivery:** assemble the approved clips in order on a timeline (timeline_create, timeline_add_clips, captions if wanted) and export it with timeline_export. Talk to the user in their language; prompts stay in English.',
     '',
@@ -135,9 +216,13 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
   'seedance-2-5-prompt-writer': [
     '## Openfield notes (read first)',
     '',
+    '- Seedance 2.6 and other Seedance versions: use this same structure, and check get_service_models for their limits.',
     '- Openfield models: "Seedance 2.5 (MachGen)" (T2V / I2V / R2V, 4–30 s, 480p/720p/1080p, aspect 16:9 9:16 1:1 4:3 3:4; I2V follows the input frame), also "Seedance 2.5 (Fal)", "Seedance 2.5 (APIMart)" and "Seedance 2.5 (Higgsfield)".',
     '- @tags: with generate, references are passed as reference_asset_ids in load order, so name them @image1 @image2 … in that order unless the user named them.',
     '- Before writing, also check the prompt library (search_prompt_library with model "seedance") for a matching template and adapt it inside this block structure.',
+    '- Acting (overrides the "muscle movement" rule and its checklist line below): give the emotional situation first ("he has just lost his job and hides the panic from his daughter"), then at most one or two visible actions the shot needs. A list of facial muscles tends to give a stiff caricature. Give the listener something to do as well.',
+    '- Multi-shot clips in a new place: open with about 2 s of the wide view (place, positions, light) so the next cuts inherit it; it can be trimmed in the edit. Always write the start state at 0:00 and the end state.',
+    '- When a take fails: get_skill("film-production", section: "TAKE DIAGNOSIS"), one change per run. When a camera path or choreography fails two or three times from text, use its "ADVANCED CONTROL" (grey-box previs or another clip as a video reference for motion).',
     '- High-energy or signature camera moves (drone dive, wheel cam, top-down spiral, orbit, push-in through glass, whip pan, vehicle-to-vehicle transfer, dolly zoom, chase cam, free fall): take the camera block from get_skill("camera-moves", section: "<move>"), put it under CAMERA and its FOV under OPTICS.',
     '- Preferred: the first frame is attached as a reference (reference mode) rather than pinned as the start frame: list it in ACTIVE REFERENCES as the composition of the opening frame ("@image1: the first frame, match its framing, positions and light") next to the character sheets and location. Pinning it as the start frame (I2V) stays allowed when the user asks or the shot must open on that exact frame.',
     '- OFFER DRAFT MODE FIRST: before generating any Seedance 2.5 clip at 1080p, ask the user whether they want it as a draft first, and explain why in one or two sentences: a draft is a 480p sample billed at the 480p rate, and its 1080p final is not a new generation but the same clip rendered at full resolution (same prompt, references, seed, motion and audio), so the take they approve in draft is the take they get in 1080p. They only pay 1080p for the takes they keep. If they say yes, call generate with extra_params {"draft": true} (MachGen, APIMart and KIE; Fal and Higgsfield have no draft mode). The final is made from the draft itself with the "Final 1080p" button on the draft asset in Openfield (MachGen and APIMart, which also offers 4K; on KIE, the "Seedance 2.5 Final" model), not by generating again with the same prompt, which would give a different clip. Each draft gets one final, and the provider only keeps a draft for a few days (MachGen and KIE 7, APIMart 3): tell the user to make the finals of the chosen takes within that window. If they prefer to go straight to 1080p, do that without insisting.',
@@ -147,7 +232,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
   'ugc-reel-creator': [
     '## Openfield notes (read first)',
     '',
-    '- Tools: generate (images and videos), wait_for_tasks, get_asset, import_asset, update_assets (tags, favorites), preview_assets, timeline_* (edit and export). Call search_prompt_library before the first generate (e.g. query "ugc smartphone handheld", model "nano-banana").',
+    '- Tools: generate (images and videos), wait_for_tasks, get_asset, import_asset, update_assets (tags, favorites), preview_assets, timeline_* (edit and export). Call search_prompt_library before the first generate (e.g. query "ugc smartphone handheld", model "nano-banana"). Selfie creator: "of:guide-ugc-selfie-portrait", "of:guide-ugc-selfie-video" and "of:guide-ugc-routine-jumpcuts".',
     '- Model ids: images "Nano-Banana-2.1" with provider "machgen"; UGC videos "MiniMax-H3" with provider "machgen" (reference mode when references are attached and no start/end frame); dialogue or long takes "Seedance-2.5" (write those prompts with get_skill("seedance-2-5-prompt-writer")).',
     '- Build the reel with generate + timeline; for a longer piece with dialogue follow get_skill("short-drama-screenwriter").',
     '',
@@ -169,6 +254,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '- Models by level (the skill\'s TWO LEVELS): a QUICK storyboard is made with "Nano-Banana-2.1" (provider "machgen"), 1K, one generation per shot or one board image per scene: fast and cheap, for discussing the idea. An ADVANCED storyboard is made with the newest Seedream available, today Seedream 5.5, up to 10 reference images per frame. Prefer "Seedream 5.5" on KIE (model id "seedream/5-5-text-to-image", provider "kie"; 1K / 1.5K / 2K / 3K, where 3K is 3840×2160 at 16:9 and needs a fixed aspect ratio): compose at 1K, then redo the approved frames at 3K, which is the version used as a video reference. "Seedream 5.5 (APIMart)" (model id "seedream-5-5", provider "apimart") tops out at 2K: use it when the user has no KIE balance or asks for it. Check get_service_models for a newer Seedream before starting and use it if there is one; if the user asks for another model, use theirs. Before writing prompts, search_prompt_library with the model you will use (model "seedream" brings its own templates, e.g. "of:img-seedream-series" for a consistent sequence).',
     '- Character sheets keep the layout and model of the rules below at both levels. Tag every reference with update_assets ("<name>,character-sheet", "<name>,location", "look-pilot", "frame,<scene>.<shot>"), and tag quick frames "storyboard-quick" so they are not mistaken for video references.',
     '- Camera column of the shot list: for action, vehicles, openings, hero moments or reveals in a live-action look, choose from get_skill("camera-moves") and write the move by name, with its plan B when its risk is H. Its block goes into the video prompt later, not into the frame prompt: the frame shows where the move starts.',
+    '- References before frames: take the location checks, casting and the clay-and-swatches technique from get_skill("film-production", section: "LOCATIONS" / "CHARACTERS"), and diagnose failed frames and takes with its "TAKE DIAGNOSIS".',
     '- Video: confirm the model with costs first, attach the approved frame as a reference next to the sheets and location, and offer draft mode on Seedance 2.5 before any 1080p take. Every Seedance prompt is written with get_skill("seedance-2-5-prompt-writer").',
     '- Where the documents live: when a production panel is connected (Kanvid MCP: leer_guia, guardar_documento), the shot list and the storyboard are saved there in ITS format: read leer_guia("lista-de-planos") for the file layout, names and approval step, and export each approved frame so it can be attached to the production card. Without a panel, keep the shot list as a Markdown file in the project folder.',
     '',
@@ -367,13 +453,14 @@ export function getSkillTools(): McpTool[] {
       name: 'get_skill',
       title: 'Get writing skill',
       description:
-        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs) and "storyboard" (an approved script becomes a directed piece: narrative thread, visual motifs, look and fidelity blocks, shot list with size, camera, generation mode, risk and plan B, transitions, reference plan, look pilot frame, frame batches, animatic, at two levels: quick boards with Nano-Banana 2.1 and advanced ones with the newest Seedream; pass `style` for the look, e.g. "cinematic" with its lens and camera emulation) and "camera-moves" (ten high-impact camera moves as reusable blocks: drone dive, wheel cam, top-down spiral, orbit, push-in through glass, whip pan, vehicle-to-vehicle transfer, dolly zoom, chase cam, free fall; when to use each, FOV and mm, height, distance, risks, and how to order them into a sequence) and "explainer-video" (explainers, data stories, maps, diagrams, launches and motion graphics drawn in code with a local engine of 132 styles, 16:9 or 9:16, voice, captions and -14 LUFS mix, USD 0 in generation: engine setup on Windows, scene authoring, readcheck QA, render, Spanish voice and import into Openfield). ' +
-        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video the avatar creator before any avatar, talking head or lip-sync piece, and the storyboard skill, with the style the user wants, before turning a script into a shot list, storyboard frames or keyframes. Read the camera-moves skill when planning or prompting action, chases, vehicles, trailers or any cinematic sequence with a strong camera. Read the explainer-video skill before making an explainer or motion-graphics piece drawn in code. section returns only the sections whose heading contains that text.',
+        'Read one of Openfield\'s writing skills, the method to follow before writing: "short-drama-screenwriter" (AI short dramas / micro-dramas / series episodes: idea scoring, four-part episode, cast and voices, character-sheet and location prompts, clip breakdown, generate-and-revise loop, output template) and "seedance-2-5-prompt-writer" (every Seedance 2.5 video prompt: block structure, references, FOV table, timed cuts, positive locks, checklist) and "ugc-reel-creator" (UGC reels / social videos with a recurring character and a brand: brief, character sheet and location references, phone-shot keyframes the user validates, a selfie-creator route for someone filming themselves with or without a product, videos in reference mode with first frame + character + location, timeline edit, cost report) and "avatar-creator" (a real person or presenter speaking to camera with their own voice: material checklist and consent, cleaning the original voice with Adobe Podcast Enhance or the Seed Audio separation API, voice reference, character sheet and keyframes, voice in the video model vs cloned TTS + lip-sync, one-take model test, transcription check, b-roll, captions, end card, music with ducking, costs) and "storyboard" (an approved script becomes a directed piece: narrative thread, visual motifs, look and fidelity blocks, shot list with size, camera, generation mode, risk and plan B, transitions, reference plan, look pilot frame, frame batches, animatic, at two levels: quick boards with Nano-Banana 2.1 and advanced ones with the newest Seedream; pass `style` for the look, e.g. "cinematic" with its lens and camera emulation) and "camera-moves" (ten high-impact camera moves as reusable blocks: drone dive, wheel cam, top-down spiral, orbit, push-in through glass, whip pan, vehicle-to-vehicle transfer, dolly zoom, chase cam, free fall; when to use each, FOV and mm, height, distance, risks, and how to order them into a sequence) and "explainer-video" (explainers, data stories, maps, diagrams, launches and motion graphics drawn in code with a local engine of 132 styles, 16:9 or 9:16, voice, captions and -14 LUFS mix, USD 0 in generation: engine setup on Windows, scene authoring, readcheck QA, render, Spanish voice and import into Openfield) and "film-production" (cinematic scenes and short films: order of work, locked and versioned assets, location checks, clay and swatches, casting, video ID and prop ID, grey-box previs and camera maps, script-to-clips word budget, continuity pre-flight, monumental scale, wardrobe and fashion looks, three-level diagnosis of takes that look generated, edit and finish) and "talking-video-editor" (the user\'s own recording of someone talking becomes a vertical reel or a YouTube opening: tight cut, word-locked beats, titles, archive, capped generated inserts, frame check) and "motion-design" (launch videos, SaaS and UI animation, game trailers, 3D product spots: brief, six-scene storyboard, stills first, motion rules, high-energy preset, flat vector editorial look, two-mood room transition, revisions) and "animated-shorts" (vertical animated Shorts with a story: cartoon in a real world, blocky "in this town" stories, a character inside the answer; premise, script, three plans, whole film as a free grey-box animatic, finished frames, then separate clips or one timed 30 s take) and "happywan-prompt-writer" (every HappyWan / Wan 4.0 prompt: up to 45 s with many timed shots, reference roles, block structure, draft-then-final method with its real cost) and "image-director" (any single image: intention, moment, viewpoint, register, light, own palette, believable skin and materials, from a hand sketch). ' +
+        'The skill of the model comes first: Seedance → seedance-2-5-prompt-writer, HappyWan → happywan-prompt-writer, lip-sync and avatar models → avatar-creator; then the skill of the piece. ' +
+        'Read the screenwriter before writing any short drama, the Seedance writer before writing any Seedance prompt, the UGC creator before any UGC reel or social video, the avatar creator before any avatar, talking head or lip-sync piece, and the storyboard skill, with the style the user wants, before turning a script into a shot list, storyboard frames or keyframes. Read the camera-moves skill when planning or prompting action, chases, vehicles, trailers or any cinematic sequence with a strong camera. Read the explainer-video skill before making an explainer or motion-graphics piece drawn in code. Read the film-production skill before building locations, characters and props for a scene or film, and whenever a take fails or looks generated. Read the talking-video-editor skill before editing footage the user recorded. Read the motion-design skill before a launch video, UI animation, trailer or 3D product spot. Read the animated-shorts skill before an animated Short with a story. section returns only the sections whose heading contains that text.',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string', enum: [...SKILL_IDS] },
-          section: { type: 'string', description: 'e.g. "Step 6", "Output template", "WHIP PAN", "OPTICS", "CHECKLIST"' },
+          section: { type: 'string', description: 'e.g. "Step 6", "Output template", "WHIP PAN", "OPTICS", "TAKE DIAGNOSIS", "CHECKLIST"' },
           style: { type: 'string', description: 'Only for "storyboard": the look to direct in, e.g. "cinematic". Omit it to get the shared method plus the list of available styles.' },
         },
         required: ['name'],
@@ -382,6 +469,7 @@ export function getSkillTools(): McpTool[] {
       annotations: READ_ONLY,
       handler: async (args) => {
         const id = skillId(args.name)
+        markSkillRead(id)
         return new ToolContent([{ type: 'text', text: skillText(id, { section: optStr(args.section), style: optStr(args.style) }) }])
       },
     },
@@ -440,6 +528,7 @@ export function readSkillResource(uri: string): string | null {
   const m = uri.match(/^skill:\/\/([^/?#]+)(?:\/([^/?#]+))?$/)
   if (!m || !(SKILL_IDS as readonly string[]).includes(m[1])) return null
   const id = m[1] as SkillId
+  markSkillRead(id)
   return skillText(id, { includeIdeaBank: true, style: m[2] })
 }
 
@@ -472,6 +561,8 @@ export function listSkillPrompts() {
 export function getSkillPrompt(name: string, args: Record<string, any>) {
   const message = (text: string) => ({ role: 'user', content: { type: 'text', text } })
   if (name === 'short_drama') {
+    markSkillRead('short-drama-screenwriter')
+    markSkillRead('seedance-2-5-prompt-writer')
     const brief = [
       'Write a short drama episode following the two skills below.',
       `Idea: ${str(args.idea).trim() || 'none yet: pick from the idea bank with short_drama_ideas (score, pitch the top three, recommend one).'}`,
@@ -487,6 +578,7 @@ export function getSkillPrompt(name: string, args: Record<string, any>) {
     const shot = str(args.shot).trim()
     if (!shot) throw new ToolInputError('Missing required argument \'shot\'')
     const refs = str(args.references).trim()
+    markSkillRead('seedance-2-5-prompt-writer')
     return {
       description: PROMPTS[1].description,
       messages: [message(`Write one Seedance 2.5 prompt for this shot following the skill below.\nShot: ${shot}${refs ? `\nReferences: ${refs}` : ''}\n\n${skillText('seedance-2-5-prompt-writer')}`)],

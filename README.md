@@ -14,7 +14,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-0.1.11-blue.svg)](https://github.com/tomaslefever/openfield/releases)
+[![Version](https://img.shields.io/badge/version-0.1.26-blue.svg)](https://github.com/tomaslefever/openfield/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/tomaslefever/openfield/releases)
 [![Electron](https://img.shields.io/badge/electron-v39-47848F.svg)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/react-v19-61DAFB.svg)](https://react.dev/)
@@ -68,6 +68,9 @@
   ```bash
   claude mcp add --transport http openfield http://127.0.0.1:19877/mcp
   ```
+
+- 13 skills served by `get_skill` (storyboard, film production, short drama, UGC, avatars, motion design, animated shorts, talking-video editing, single images, and prompt writers for Seedance and HappyWan). `generate` asks the agent to read the skill of the model or piece before the first call.
+- A prompt library with 100 ready templates, each with a cover image: `search_prompt_library` and `get_library_prompt`.
 
 #### Timeline tools (MCP)
 
