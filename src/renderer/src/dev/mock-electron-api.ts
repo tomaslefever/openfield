@@ -95,7 +95,7 @@ const costRows = (q: any = {}) => assets
   .filter((a) => (!q.types?.length || q.types.includes(a.type)) && (!q.isFavorite || a.isFavorite))
   .map((a) => ({
     id: a.id, type: a.type, modelUsed: a.modelUsed, provider: a.provider, taskId: a.taskId,
-    creditsUsed: a.creditsUsed, isArchived: a.isArchived, isDeleted: a.isDeleted,
+    creditsUsed: a.creditsUsed, costEstimate: null, isArchived: a.isArchived, isDeleted: a.isDeleted,
     params: {
       resolution: a.parameters.resolution, aspectRatio: '16:9', duration: a.parameters.duration,
       imageCount: 0, inputVideoSeconds: 0, audioRefSeconds: 0, wordCount: 0,
@@ -134,6 +134,7 @@ const known: Record<string, Record<string, (...args: any[]) => any>> = {
       return { assets: all.slice(offset, offset + (q.limit || all.length)), total: all.length }
     },
     generationCosts: (q: any) => costRows(q),
+    saveCostEstimates: () => 0,
     get: (id: string) => assets.find((a) => a.id === id) ?? null,
     recent: (limit = 12) => visible().slice(0, limit),
     tags: () => ['promo'],

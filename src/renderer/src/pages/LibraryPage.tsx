@@ -216,6 +216,7 @@ const MODEL_NAMES: Record<string, string> = {
   'fal-ai/bytedance-upscaler/upscale/video': 'ByteDance Upscaler',
   'kandinsky/video-sr/v2': 'Kandinsky Video SR 2.0',
   'blackforestlabs/flux-video-upscale': 'FLUX Video Upscaler V2',
+  'black-forest-labs/flux-video-upscale-v2': 'FLUX Video Upscaler V2',
   'alibaba/happy-oyster-1-5': 'Happy Oyster 1.5',
   'veed/fabric-2.0': 'VEED Fabric 2.0',
   'mirelo-ai/sfx2.1/video-to-video': 'Mirelo SFX 2.1',
@@ -232,6 +233,8 @@ const MODEL_NAMES: Record<string, string> = {
   'apimart/pixverse-v7': 'PixVerse V7',
   'apimart/seedance-2-6': 'Seedance 2.6',
   'apimart/seedance-2-6/extend': 'Seedance 2.6 Extend',
+  'apimart/seedance-2-6-flash': 'Seedance 2.6 Flash',
+  'apimart/seedance-2-6-flash/extend': 'Seedance 2.6 Flash Extend',
   'apimart/kling-v4.5-preview': 'Kling 4.5 Preview',
   'apimart/muse-video-2-ext': 'Muse Video 2 Ext',
   'apimart/muse-video-2-ext/edit': 'Muse Video 2 Ext Edit',
@@ -760,7 +763,7 @@ export function LibraryPage() {
 
   const pagedTypes = useMemo(() => [...activeTypes], [activeTypes])
 
-  const { items: pricedItems, failed: costFailed } = useGenerationCosts({
+  const { items: pricedItems, failed: costFailed, recalculate: recalculateCosts, recalculating: recalculatingCosts } = useGenerationCosts({
     types: pagedTypes,
     search,
     isFavorite: showFavorites,
@@ -768,6 +771,16 @@ export function LibraryPage() {
     enabled: source === 'generated',
     labelOf: modelLabel,
   })
+
+  const handleRecalculateCosts = async () => {
+    try {
+      await recalculateCosts()
+      toast.success('Costes estimados recalculados con las tarifas de hoy')
+    } catch (err) {
+      console.error('[Library] Cost recalculation failed:', err)
+      toast.error('Error al recalcular los costes')
+    }
+  }
 
   // The models on offer (and the stored ids behind each) ignore the model filter itself
   const usedModels = useMemo(
@@ -1382,6 +1395,8 @@ export function LibraryPage() {
             deleted={costs?.deleted ?? null}
             showArchived={showArchived}
             scope={costScope}
+            recalculating={recalculatingCosts}
+            onRecalculate={handleRecalculateCosts}
           />
         )}
         {selectedIds.size > 0 ? (

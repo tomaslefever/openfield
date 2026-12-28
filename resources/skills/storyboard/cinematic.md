@@ -43,7 +43,7 @@ Real-time by default. Slow motion is its own shot, start to finish, never mixed 
 
 ## REFERENCES
 
-Photographic character sheets (four views on plain gray, even studio light). Real product photos. Empty wide views of each location. The look pilot frame joins every later frame as a look reference.
+Photographic character sheets (four views on plain gray, even studio light). Real product photos. Empty wide views of each location, at a three-quarter angle with motivated light (checks in get_skill("film-production", section "LOCATIONS")). The look pilot frame joins every later frame as a look reference.
 
 ## TYPICAL RISKS
 

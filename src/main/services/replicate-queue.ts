@@ -12,6 +12,7 @@ import { pVideo2Kind, buildPVideo2Input, validatePVideo2Input, type MediaRef } f
 import { isJpegOrPng, toJpegOrPng } from './image-format'
 import { registerRecoverableProvider, readApiKey, canAutoResume, RemoteJobFailedError, type RecoverableQueue, type RemoteTaskStatus } from './task-recovery'
 import { pixverseV7Prompt } from './pixverse-v7'
+import { fluxUpscaleParams, probeSourceVideo } from './flux-video-upscale'
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
@@ -62,6 +63,8 @@ type Media = ReturnType<typeof collectMedia>
 
 const clampInt = (v: unknown, min: number, max: number, fallback: number) =>
   Math.min(max, Math.max(min, Math.round(Number(v) || fallback)))
+
+const FLUX_VIDEO_UPSCALE = 'black-forest-labs/flux-video-upscale-v2'
 
 function isLipsync(modelId: string): boolean {
   return (modelId || '').startsWith('sync/lipsync')
@@ -517,6 +520,14 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
     return input
   }
 
+  /** FLUX Video Upscaler V2: a source already at the target size is refined at ×1 */
+  private async buildFluxVideoUpscaleInput(payload: any): Promise<Record<string, any>> {
+    const { videos } = collectMedia(payload)
+    if (!videos[0]) throw new Error('FLUX Video Upscaler requiere un video de origen (hasta 60 s y 50 MB).')
+    // No prompt: the button and the composer describe the clip, not how to upscale it
+    return { input_video: videos[0], ...fluxUpscaleParams(payload.resolution, await probeSourceVideo(payload), 1) }
+  }
+
   private buildInput(payload: any): Record<string, any> {
     const custom = this.buildModelInput(payload)
     if (custom) return custom
@@ -617,7 +628,9 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
         const version = modelVersion(payload.model)
         // Pruna P-2 shares its input builder with the official Pruna provider
         const p2Kind = pVideo2Kind(payload.model)
-        const input = p2Kind ? await buildPVideo2Input(p2Kind, payload, replicateMediaUri) : this.buildInput(payload)
+        const input = p2Kind ? await buildPVideo2Input(p2Kind, payload, replicateMediaUri)
+          : payload.model === FLUX_VIDEO_UPSCALE ? await this.buildFluxVideoUpscaleInput(payload)
+          : this.buildInput(payload)
         if (p2Kind) validatePVideo2Input(p2Kind, input, modelName(payload.model))
         if (!input.image && payload.model === 'prunaai/p-video-avatar') throw new Error('A portrait image is required for this model.')
         if (!input.prompt && !input.image && !input.audio && payload.model === 'prunaai/p-video') throw new Error('P-Video requires a prompt, image or audio.')

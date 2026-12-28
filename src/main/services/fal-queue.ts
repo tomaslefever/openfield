@@ -4,8 +4,7 @@ import * as fs from 'fs/promises'
 import { getRawDb } from '../db'
 import { getActiveWorkspaceId, workspaceAssetSubDir, getTaskWorkspace } from './workspace-service'
 import { ensurePlayableVideo } from './asset-manager'
-import { resolveAssetFileForUpload } from './asset-file'
-import { getFFmpeg } from './ffmpeg'
+import { fluxUpscaleParams, probeSourceVideo, type SourceVideo } from './flux-video-upscale'
 import { uploadToFal } from './voice-clone-service'
 import { attachTaskNotifications } from './task-notifications'
 import { redactPayload } from './payload-redact'
@@ -22,13 +21,6 @@ function falUrls(payload: any): FalRequestUrls {
 
 const POLL_INTERVAL_MS = 2000
 const MAX_RETRIES = 3
-
-/** What a source video measures, for the endpoints whose input depends on it */
-interface SourceVideo {
-  /** Shorter side in pixels (1080 for a 1080p clip, in either orientation) */
-  shortSide?: number
-  seconds?: number
-}
 
 const isMireloSfx = (id: string) => id.startsWith('mirelo-ai/sfx2.1/')
 const FLUX_VIDEO_UPSCALE = 'blackforestlabs/flux-video-upscale'
@@ -136,25 +128,6 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return this.buildVideoInput(payload)
   }
 
-  /** Size and length of the first reference video; empty when it cannot be read */
-  private async probeSourceVideo(payload: any): Promise<SourceVideo> {
-    const ref = payload.videoRefs?.[0]
-    if (!ref) return {}
-    const file = await resolveAssetFileForUpload(ref.assetId).catch(() => null)
-    const target = file?.path || ref.localPath || (/^https?:/.test(ref.url || '') ? ref.url : '')
-    if (!target) return { seconds: Number(ref.duration) || undefined }
-    try {
-      const info = await getFFmpeg().probe(target)
-      const video = info.streams.find(s => s.codecType === 'video')
-      return {
-        shortSide: video?.width && video?.height ? Math.min(video.width, video.height) : undefined,
-        seconds: video?.duration || info.duration || Number(ref.duration) || undefined,
-      }
-    } catch {
-      return { seconds: Number(ref.duration) || undefined }
-    }
-  }
-
   /** Replaces every inline (data URI) media field of an input with a fal CDN URL */
   private async hostInlineMedia(input: Record<string, any>): Promise<void> {
     for (const [key, value] of Object.entries(input)) {
@@ -195,25 +168,12 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     return input
   }
 
-  /**
-   * FLUX Video Upscaler V2. fal takes a factor (precise 1.5–3, creative 1.5–5), not a target size, so
-   * it is worked out from the source: the "resolution" option is the target ("4K", "4K Creative").
-   */
+  /** FLUX Video Upscaler V2: fal upscales at least ×1.5 */
   private buildFluxVideoUpscaleInput(payload: any, source: SourceVideo): Record<string, any> {
     const { videos } = this.collectMedia(payload)
     if (!videos[0]) throw new Error('FLUX Video Upscaler requiere un video de origen (hasta 60 s y 50 MB).')
-    if (source.seconds && source.seconds > 60.5) throw new Error('FLUX Video Upscaler acepta videos de hasta 60 segundos.')
-    if (!source.shortSide) throw new Error('No se pudo leer el tamaño del video de origen para calcular el escalado.')
-    const option = String(payload.resolution || '1080p').toLowerCase()
-    const creative = option.includes('creative')
-    const target = option.startsWith('4k') ? 2160 : option.startsWith('2k') ? 1440 : 1080
-    const label = target === 2160 ? '4K' : target === 1440 ? '2K' : '1080p'
-    const factor = target / source.shortSide
-    if (factor < 1.5) throw new Error(`FLUX Video Upscaler escala al menos ×1,5: un video de ${source.shortSide}p no se puede llevar a ${label}. Elige una resolución mayor.`)
-    const max = creative ? 5 : 3
-    if (factor > max) throw new Error(`FLUX Video Upscaler (${creative ? 'Creative' : 'Precise'}) escala hasta ×${max}: un video de ${source.shortSide}p no llega a ${label}. Elige una resolución menor${creative ? '' : ' o Creative'}.`)
     // No prompt: the button and the composer describe the clip, not how to upscale it
-    return { video_url: videos[0], upscale_factor: Math.round(factor * 1000) / 1000, creativity: creative ? 1 : 0 }
+    return { video_url: videos[0], ...fluxUpscaleParams(payload.resolution, source, 1.5) }
   }
 
   /** VEED Fabric 2.0: a portrait lip-synced to an audio track (up to 5 min); there is no prompt */
@@ -1104,7 +1064,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
         // Retired ids and input-dependent variants run on their current endpoint
         payload.model = this.routeEndpoint(payload)
         const measured = payload.model === FLUX_VIDEO_UPSCALE || payload.model.startsWith('mirelo-ai/sfx2.1/video-')
-        const input = this.buildInput(payload, measured ? await this.probeSourceVideo(payload) : undefined)
+        const input = this.buildInput(payload, measured ? await probeSourceVideo(payload) : undefined)
         if (needsHostedMedia(payload.model)) await this.hostInlineMedia(input)
 
         logRun(raw, task.taskId, 'api-request', `Submitting request: model=${payload.model}, resolution=${payload.resolution || '2K'}, duration=${payload.duration || 5}`)

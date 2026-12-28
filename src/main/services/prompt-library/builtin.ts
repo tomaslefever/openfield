@@ -464,8 +464,9 @@ const CORE_PROMPTS: BuiltinPrompt[] = [
 ]
 
 /**
- * Every template ships with a reference Openfield generated from it (Nano Banana 2.1, 1K) in
- * resources/prompt-library/gen-<id>.jpg, so the library is complete offline and in every release.
+ * Templates ship with a reference Openfield generated from them (Nano Banana 2.1, 1K) in
+ * resources/prompt-library/gen-<id>.jpg, so the library is complete offline and in every release. A template whose file does not exist yet is listed
+ * without an image: adding the file is enough.
  */
 function withGeneratedReference(p: BuiltinPrompt): BuiltinPrompt {
   return {
@@ -476,7 +477,7 @@ function withGeneratedReference(p: BuiltinPrompt): BuiltinPrompt {
         caption: 'Referencia generada por Openfield a partir de esta plantilla (Nano Banana 2.1, 1K)',
         credit: 'Openfield',
         license: 'Openfield',
-        date: '2026-10-19',
+        date: p.id.startsWith('of:guide-') ? '2026-12-28' : '2026-10-19',
       },
       ...(p.references || []),
     ],

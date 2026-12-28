@@ -91,6 +91,16 @@ export const REPLICATE_MODELS: ReplicateModelCatalogEntry[] = [
     costPerSecond: 0.1,
     resolutions: [],
   },
+  // FLUX Video Upscaler V2 (2026-12-22): one MP4 up to 60 s, 50 MB and 2560×1440. $0.035 (precise) /
+  // $0.05 (creative) per output megapixel-second (1 MP = 1024 × 1024); precise 1080p here
+  {
+    id: 'black-forest-labs/flux-video-upscale-v2',
+    name: 'FLUX Video Upscaler V2',
+    category: 'Black Forest Labs',
+    type: 'video',
+    costPerSecond: 0.0692,
+    resolutions: ['1080p', '2K', '4K', '1080p Creative', '2K Creative', '4K Creative'],
+  },
   // Lipsync: re-syncs the mouth of an existing video to a new audio track (billed per output second)
   { id: 'sync/lipsync-2-pro', name: 'Lipsync 2 Pro', category: 'Sync', type: 'video', costPerSecond: 0.08325, resolutions: [] },
   // Pruna's talking avatar (portrait + audio or a script spoken with Gemini TTS, 1 s–3 min).

@@ -34,6 +34,8 @@ import { getVoiceTools } from './voice-tools'
 import { getVoiceCloneTools } from './voice-clone-tools'
 import { getAccountTools } from './account-tools'
 import { getLayoutTools } from './layout-tools'
+import { requireSkill } from './library-gate'
+import { MODEL_SKILL_GUIDE } from './skill-gate'
 import { getSkillTools, skillResources, readSkillResource, listSkillPrompts, getSkillPrompt, CHARACTER_VIDEO_RULES } from './skills'
 import { MODEL_CONFIRMATION_PROP, requireVideoModelConfirmation, VIDEO_MODEL_RULE } from './video-confirmation'
 import {
@@ -186,7 +188,7 @@ function getTools(): McpTool[] {
       annotations: READ_ONLY,
       handler: async (args) => {
         const models = await getServiceModels(str(args.service), optStr(args.type))
-        return { service: str(args.service), filter: optStr(args.type) || null, models }
+        return { service: str(args.service), filter: optStr(args.type) || null, prompt_skills: MODEL_SKILL_GUIDE, models }
       },
     },
 
@@ -536,6 +538,7 @@ function getTools(): McpTool[] {
       handler: async (args) => {
         const scene = requireScene(str(args.scene_id))
         requireVideoModelConfirmation(args, str(args.model, 'kling-3.0/video'), 'this scene video')
+        requireSkill(str(args.prompt), str(args.model, 'kling-3.0/video'))
         if (!scene.imageAssetId) {
           throw new ToolInputError(`Scene '${scene.id}' has no image yet — run generate_scene_image and wait for it to complete first`)
         }
@@ -565,6 +568,7 @@ function getTools(): McpTool[] {
       annotations: GENERATE,
       handler: async (args) => {
         requireVideoModelConfirmation(args, str(args.model, 'pixverse-v6/image-to-video'), 'this transition video')
+        requireSkill(str(args.prompt), str(args.model, 'pixverse-v6/image-to-video'))
         return generateTransition(str(args.transition_id), {
           prompt: optStr(args.prompt),
           model: optStr(args.model),
@@ -682,7 +686,7 @@ const RESOURCE_TEMPLATES = [
   { uriTemplate: 'example://{service}/{endpoint}', name: 'Endpoint example', description: 'Code example / sample payload of a service endpoint', mimeType: 'text/typescript' },
   { uriTemplate: 'source://{service}/{endpoint}', name: 'Endpoint source', description: 'Implementation source of a service endpoint', mimeType: 'text/typescript' },
   { uriTemplate: 'models://{service}', name: 'Model catalog', description: 'Live model catalog of a service', mimeType: 'application/json' },
-  { uriTemplate: 'skill://{name}', name: 'Writing skill', description: 'A writing method (short-drama-screenwriter, seedance-2-5-prompt-writer, ugc-reel-creator, avatar-creator, storyboard and its styles as skill://storyboard/<style>, camera-moves, explainer-video)', mimeType: 'text/markdown' },
+  { uriTemplate: 'skill://{name}', name: 'Writing skill', description: 'A writing method (short-drama-screenwriter, seedance-2-5-prompt-writer, ugc-reel-creator, avatar-creator, storyboard and its styles as skill://storyboard/<style>, camera-moves, explainer-video, film-production, talking-video-editor, motion-design, animated-shorts, happywan-prompt-writer, image-director)', mimeType: 'text/markdown' },
 ]
 
 class HttpError extends Error {
@@ -855,6 +859,7 @@ export class McpBridgeServer {
             serverInfo: { name: SERVER_NAME, title: 'Openfield Storyboard Bridge', version: SERVER_VERSION },
             instructions: [
               'This is the Openfield AI & Storyboard bridge.',
+              'SKILLS FIRST: whenever the user wants to create something with Openfield, or names a model that has its own skill, call get_skill BEFORE writing prompts, shot lists or scripts, without waiting to be asked. Two choices, in this order: (1) the skill of the piece (list below); (2) the skill of the model, always: Seedance → seedance-2-5-prompt-writer, HappyWan / Wan 4.0 → happywan-prompt-writer, lip-sync and avatar models → avatar-creator. If nothing matches, use the prompt library. generate refuses the first call when the skill it needs has not been read.',
               'Workspaces: everything below (library, elements, storyboards, timelines) belongs to the active workspace. generate, recreate_generation, import_asset, list_assets, voice_generate, music_generate, timeline_create and timeline_list also take workspace_id to work in another workspace without switching the app. list_workspaces / get_workspace read them; create_workspace (activate: true to switch to it), update_workspace, set_active_workspace and delete_workspace (permanent, only when the user explicitly asks) manage them.',
               'Service introspection: list_services, list_endpoints, get_endpoint, get_endpoint_example and get_service_models read live capabilities, types and docs from the app.',
               'Resources: endpoint://<service>/<endpoint> (docs), example://<service>/<endpoint> (examples), source://<service>/<endpoint> (source), models://<service> (model catalogs), skill://<name> (writing skills).',
@@ -864,6 +869,13 @@ export class McpBridgeServer {
               'AVATARS AND TALKING HEADS (a real person or a presenter speaking to camera with their own or a cloned voice, lip-sync, spokesperson videos): read get_skill("avatar-creator") first and follow it — consent, material checklist, clean the original voice (Adobe Podcast Enhance by hand, or seed_audio_generate stem_separation), voice reference, character sheet and keyframes the user validates, a one-take model test before the batch, a transcription check of every take, timeline with captions, end card and music with ducking.',
               'STORYBOARDS (a script for a commercial, spot, brand film, short film or animated piece that has to become shots and frames before video): agree on the style and the level with the user (quick board with Nano-Banana 2.1, or advanced with the newest Seedream), then read get_skill("storyboard", style) first and follow it (style "cinematic" for a live-action film look; call it without style to list the styles) — narrative thread, visual motifs, look and fidelity blocks, a shot list with size, FOV, camera, generation mode, risk and plan B that the user approves BEFORE any frame, references, a look pilot frame, frames in small batches, animatic. Openfield owns this creative direction; a connected production panel (Kanvid) only defines where the documents are saved and in which format.',
               'CINEMATIC CAMERA (action, chases, vehicles, sport, trailers, openings, hero moments, or a request for an epic or dynamic camera): read get_skill("camera-moves") when planning the shots and take each camera block from it, together with the skill of the piece. One move per shot, chosen by what the story needs, with quieter shots around it.',
+              'CINEMATIC SCENES AND SHORT FILMS (assets, difficult shots, takes that look generated): read get_skill("film-production") before building characters, locations and props, and its section "TAKE DIAGNOSIS" when a frame or take fails. Approved assets first, video last; diagnose integrity, then logic, then cinema, with one change per run; after two or three equal failures use its "ADVANCED CONTROL" instead of more attempts.',
+              'EDITING THE USER\'S OWN TALKING FOOTAGE (a raw recording that becomes a reel or a YouTube opening): read get_skill("talking-video-editor") first. Real voice always, tight cut, beats locked to words, edit finished with existing material before any insert is generated, and a cap on generations agreed with the user.',
+              'LAUNCH VIDEOS, UI ANIMATION, GAME TRAILERS AND 3D PRODUCT SPOTS: read get_skill("motion-design") first for the direction (storyboard and stills approved before animating, motion rules, revisions), and get_skill("explainer-video") for the render engine.',
+              'ANIMATED SHORTS WITH A STORY (cartoon, blocky or toy-like characters, a character inside the answer to a question): read get_skill("animated-shorts") first. Script approved, whole film as a grey-box animatic with the voice at USD 0, finished frames, one short test, and only then the video, with the total cost of each route confirmed.',
+              'HAPPYWAN / WAN 4.0 (a scene of up to 45 s in one generation): read get_skill("happywan-prompt-writer") before every prompt, including its notes on the real cost of the draft-then-final method.',
+              'SINGLE IMAGES (portrait, editorial, lifestyle, concept, poster image, from a sketch): read get_skill("image-director") and take its five decisions before writing the prompt.',
+              'FASHION FILMS AND LOOKBOOKS (one person in several outfits or worlds): read get_skill("film-production", section: "WARDROBE") — person, empty place and faceless outfit sheet as separate references, one look tested before the series.',
               'EXPLAINERS AND MOTION GRAPHICS DRAWN IN CODE (explainers, data stories, maps, diagrams, product or app launches, kinetic type; no photoreal people): read get_skill("explainer-video") first and follow its Openfield notes: local engine, USD 0 in generation, render, then import_asset and the timeline.',
               `REELS AND VIDEOS WITH CHARACTERS:\n${CHARACTER_VIDEO_RULES}`,
               VIDEO_MODEL_RULE,

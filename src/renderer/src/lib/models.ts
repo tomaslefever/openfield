@@ -1548,6 +1548,16 @@ export const VIDEO_MODELS: ModelPricing[] = [
     ],
     durationMax: 60, resolutions: ['1080p', '2K', '4K', '1080p Creative', '2K Creative', '4K Creative'], durationFromInputVideo: true,
     supportsVideoRef: true, maxVideoRefs: 1 },
+  // Same model on Replicate, billed per output megapixel-second: $0.035 precise / $0.05 creative
+  // (1 MP = 1024 × 1024), priced here for 16:9 frames. Also takes a source already at the target (×1)
+  { name: 'FLUX Video Upscaler V2 (Replicate)', category: 'Black Forest Labs', unit: 's', provider: 'replicate',
+    t2vId: 'black-forest-labs/flux-video-upscale-v2', i2vId: 'black-forest-labs/flux-video-upscale-v2',
+    prices: [
+      { resolution: '1080p', cost: 0.0692 }, { resolution: '2K', cost: 0.1230 }, { resolution: '4K', cost: 0.2769 },
+      { resolution: '1080p Creative', cost: 0.0989 }, { resolution: '2K Creative', cost: 0.1758 }, { resolution: '4K Creative', cost: 0.3955 },
+    ],
+    durationMax: 60, resolutions: ['1080p', '2K', '4K', '1080p Creative', '2K Creative', '4K Creative'], durationFromInputVideo: true,
+    supportsVideoRef: true, maxVideoRefs: 1 },
   // Per second at ≤30 fps (above 30 fps ×2); standard tier
   { name: 'ByteDance Video Upscaler (Fal)', category: 'ByteDance', unit: 's', provider: 'fal',
     t2vId: 'fal-ai/bytedance-upscaler/upscale/video', i2vId: 'fal-ai/bytedance-upscaler/upscale/video',
@@ -1840,6 +1850,19 @@ export const VIDEO_MODELS: ModelPricing[] = [
     ],
     durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['720p', '1080p', '4k'],
     supportsVideoRef: true, maxVideoRefs: 10, supportsAudioRef: true,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
+  // Seedance 2.6 Flash (APIMart, 2026-12-26): same request and routing as Seedance 2.6, with 480p and
+  // without 4K; up to 10 images, 5 videos and 5 audios. apimart.ai/model/seedance-2-6-flash, Gold tier
+  { name: 'Seedance 2.6 Flash (APIMart)', category: 'ByteDance', unit: 's', provider: 'apimart',
+    t2vId: 'apimart/seedance-2-6-flash', i2vId: 'apimart/seedance-2-6-flash', fflfId: 'apimart/seedance-2-6-flash', refId: 'apimart/seedance-2-6-flash', extendId: 'apimart/seedance-2-6-flash/extend',
+    prices: [
+      { resolution: '480p', cost: 0.0399, costWithVideoInput: 0.0246 },
+      { resolution: '720p', cost: 0.0812, costWithVideoInput: 0.0484 },
+      { resolution: '1080p', cost: 0.1633, costWithVideoInput: 0.0972 },
+    ],
+    durationMax: 30, durationOptions: secondsRange(4, 30), resolutions: ['480p', '720p', '1080p'],
+    supportsVideoRef: true, maxVideoRefs: 5, supportsAudioRef: true,
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
     refTags: { image: '@image%d', video: '@video%d', audio: '@audio%d' } },
   // Kling 4.5 Preview (APIMart, 2026-12-19): 3–45 s, audio always on, prompt required in every
@@ -2467,6 +2490,7 @@ export function resolveVideoDuration(model: ModelPricing, ctx: CostContext = {})
     if (model.t2vId === 'prunaai/p-video-avatar' || model.t2vId === 'prunaai/p-video-2-pro-avatar') {
       return audio > 0 ? audio : Math.max(1, Math.round(((ctx.wordCount || 0) / 2.5) * 10) / 10)
     }
+    if (model.t2vId === 'black-forest-labs/flux-video-upscale-v2') return Math.ceil(ctx.inputVideoSeconds || 0)
     return ctx.requestedSeconds || 0
   }
   // Video upscalers process (and bill) the whole source video, rounded up to the second

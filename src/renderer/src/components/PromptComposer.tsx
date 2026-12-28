@@ -1255,7 +1255,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
   // Same on APIMart, unless a video/audio ref turns the frames into reference images.
   const isApimartSeedance25 = mode === 'video' && currentModel.t2vId === 'apimart/seedance-2-5'
   // Seedance 2.6 on APIMart has the same first/last-frame rule (and no draft mode)
-  const isApimartSeedance26 = mode === 'video' && currentModel.t2vId === 'apimart/seedance-2-6'
+  const isApimartSeedance26 = mode === 'video' && (currentModel.t2vId === 'apimart/seedance-2-6' || currentModel.t2vId === 'apimart/seedance-2-6-flash')
   const isSeedance25FrameLocked = (isMachgenSeedance25 || ((isApimartSeedance25 || isApimartSeedance26) && !refs.some(r => r.mime.startsWith('video/') || r.mime.startsWith('audio/'))))
     && isFFLF && !!(firstFrameBase64 || firstFrameUrl || lastFrameBase64 || lastFrameUrl)
   // Topaz upscalers (MachGen): only the source media and the engine matter. Aspect ratio, enhance,

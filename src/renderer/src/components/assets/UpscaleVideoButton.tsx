@@ -12,14 +12,15 @@ const GROK_UPSCALE: ModelPricing = {
   t2vId: 'grok-imagine/upscale', prices: [{ resolution: '1080p', cost: 0 }],
 }
 
-const FLUX_UPSCALE = 'blackforestlabs/flux-video-upscale'
+/** FLUX Video Upscaler V2 on fal and on Replicate */
+const isFluxUpscale = (id?: string) => id === 'blackforestlabs/flux-video-upscale' || id === 'black-forest-labs/flux-video-upscale-v2'
 
 /** Video models that take one source video and return it upscaled */
 function upscaleModels(sourceModel: string): ModelPricing[] {
   const models = VIDEO_MODELS.filter(m =>
     m.t2vId === 'philz1337x/crystal-video-upscaler' ||
     m.t2vId === 'kandinsky/video-sr/v2' ||
-    m.t2vId === FLUX_UPSCALE ||
+    isFluxUpscale(m.t2vId) ||
     (m.t2vId?.endsWith('/upscale') && m.durationFromInputVideo))
   return sourceModel.startsWith('grok-imagine') ? [GROK_UPSCALE, ...models] : models
 }
@@ -41,9 +42,9 @@ function probeVideo(src: string): Promise<{ seconds: number; shortSide: number }
   })
 }
 
-/** FLUX scales ×1.5–3 (precise): 4K when the source reaches it, else 1080p. The rest use their first option */
+/** FLUX scales up to ×3 (precise): 4K when the source reaches it (704 px still does), else 1080p. The rest use their first option */
 function targetResolution(model: ModelPricing, shortSide: number) {
-  if (model.t2vId === FLUX_UPSCALE && shortSide >= 720) return '4K'
+  if (isFluxUpscale(model.t2vId) && shortSide >= 700) return '4K'
   return model.prices[0]?.resolution
 }
 
@@ -58,8 +59,8 @@ function estimate(model: ModelPricing, secs: number, shortSide: number) {
 
 /**
  * Quick upscale of a finished video from the asset modal: a dropdown with every video upscaler
- * (Topaz on MachGen, Crystal on Replicate, Kandinsky Video SR and FLUX on fal, Grok Upscale on KIE for Grok
- * videos) and its provider.
+ * (Topaz on MachGen, Crystal and FLUX on Replicate, Kandinsky Video SR and FLUX on fal, Grok Upscale on
+ * KIE for Grok videos) and its provider.
  * Picking one asks for an inline confirmation; confirming queues a new task with this video as the
  * source (the result lands as a new asset).
  */

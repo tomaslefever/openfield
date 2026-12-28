@@ -4,6 +4,7 @@ const electronAPI = {
   assets: {
     list: (query?: any) => ipcRenderer.invoke('assets:list', query),
     generationCosts: (query?: any) => ipcRenderer.invoke('assets:generationCosts', query),
+    saveCostEstimates: (items: any[], overwrite?: boolean) => ipcRenderer.invoke('assets:saveCostEstimates', items, overwrite),
     get: (id: string) => ipcRenderer.invoke('assets:get', id),
     delete: (id: string) => ipcRenderer.invoke('assets:delete', id),
     toggleFavorite: (id: string) => ipcRenderer.invoke('assets:toggleFavorite', id),
