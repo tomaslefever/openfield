@@ -774,7 +774,7 @@ export class MachgenQueue extends EventEmitter implements RecoverableQueue {
       const ext = isAudio ? 'mp3' : isImage ? 'png' : 'mp4'
       const mime = isAudio ? 'audio/mpeg' : isImage ? 'image/png' : 'video/mp4'
       const fileName = `${assetId}.${ext}`
-      const taskWs = task.workspace_id || getTaskWorkspace(taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(taskId)
       const subDir = workspaceAssetSubDir(isAudio ? 'audio' : isImage ? 'image' : 'video', taskWs)
       const localPath = `${subDir}/${fileName}`
 

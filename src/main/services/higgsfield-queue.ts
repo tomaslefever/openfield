@@ -1274,7 +1274,7 @@ export class HiggsfieldQueue extends EventEmitter implements RecoverableQueue {
 
     if (remoteUrl) {
       const fileName = `${assetId}.${ext}`
-      const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
       const subDir = workspaceAssetSubDir(isImage ? 'image' : 'video', taskWs)
       const localPath = `${subDir}/${fileName}`
 

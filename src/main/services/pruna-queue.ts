@@ -224,7 +224,7 @@ export class PrunaQueue extends EventEmitter implements RecoverableQueue {
         const kind = isImage ? 'image' : 'video'
         const ext = isImage ? (EXT_BY_MIME[contentType] || 'png') : 'mp4'
         const fileName = `${fileId}.${ext}`
-        const subDir = workspaceAssetSubDir(kind, task.workspace_id || getTaskWorkspace(taskId))
+        const subDir = workspaceAssetSubDir(kind, task.workspaceId || getTaskWorkspace(taskId))
         const localPath = `${subDir}/${fileName}`
         await fs.mkdir(subDir, { recursive: true })
         await fs.writeFile(localPath, buffer)

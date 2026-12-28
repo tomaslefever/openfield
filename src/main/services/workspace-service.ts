@@ -372,7 +372,8 @@ export async function deleteWorkspace(id: string): Promise<{ ok: boolean; error?
 }
 
 // Task → workspace lookup with cache, used to tag run_logs on tasks started
-// before the active workspace was switched.
+// before the active workspace was switched and to pick the folder of their files.
+// Rows come back from the DB wrapper with camelCase keys (workspaceId, not workspace_id).
 const taskWorkspaceCache = new Map<string, string>()
 
 export function getTaskWorkspace(taskId: string): string {
@@ -381,17 +382,18 @@ export function getTaskWorkspace(taskId: string): string {
   let wsId = ''
   try {
     const row = raw.prepare('SELECT workspace_id FROM tasks WHERE task_id = ?').get(taskId) as any
-    if (row?.workspace_id) wsId = row.workspace_id
+    if (row?.workspaceId) wsId = row.workspaceId
   } catch {}
   if (!wsId) {
     for (const table of ['openfield_tasks', 'fal_tasks', 'replicate_tasks', 'machgen_tasks', 'higgsfield_tasks']) {
       try {
         const row = raw.prepare(`SELECT workspace_id FROM ${table} WHERE task_id = ?`).get(taskId) as any
-        if (row?.workspace_id) { wsId = row.workspace_id; break }
+        if (row?.workspaceId) { wsId = row.workspaceId; break }
       } catch {}
     }
   }
-  if (!wsId) wsId = getActiveWorkspaceId()
+  // Unknown task (e.g. its row isn't written yet): a guess, never cached
+  if (!wsId) return getActiveWorkspaceId()
   taskWorkspaceCache.set(taskId, wsId)
   return wsId
 }
