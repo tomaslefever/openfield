@@ -501,6 +501,9 @@ const SEED_AUDIO_PROVIDER_LABEL: Record<SeedAudioProvider, string> = {
   kie: 'Kie.ai', fal: 'fal.ai', apimart: 'APIMart', byteplus: 'BytePlus ModelArk',
 }
 
+// Output sample rates the fal, APIMart and BytePlus queues forward; KIE has no such field
+const SEED_AUDIO_SAMPLE_RATES = [8000, 16000, 24000, 32000, 44100, 48000]
+
 const SEED_AUDIO_ROUTES: Record<SeedAudioProvider, Record<SeedAudioMode, SeedAudioRoute>> = {
   kie: {
     text_to_audio: { model: KIE_SEED_AUDIO_T2A, usdPerSecond: 0.00225 },
@@ -988,6 +991,7 @@ export function getGenerationTools(): McpTool[] {
           audio_asset_id: { type: 'string', description: 'Audio to split, for stem_separation (2–360 s)' },
           target_language: { type: 'string', description: `For video_translation: ${SEED_AUDIO_LANGUAGES.join(', ')}` },
           output_format: { type: 'string', enum: ['mp3', 'wav'], description: 'Default mp3' },
+          sample_rate: { type: 'number', enum: SEED_AUDIO_SAMPLE_RATES, description: 'Output sample rate in Hz (fal, APIMart, BytePlus; ignored by KIE). Default: the provider\'s own' },
           speed: { type: 'number', minimum: 0.5, description: '0.5..2 (fal, APIMart, BytePlus; ignored by KIE)' },
           pitch: { type: 'number', description: '-12..12 semitones (fal, APIMart, BytePlus; ignored by KIE)' },
           estimate_only: { type: 'boolean', description: 'Only return the price and estimated cost; nothing is generated or charged' },
@@ -1007,6 +1011,11 @@ export function getGenerationTools(): McpTool[] {
         // Spoken output counts as a voice for the Timeline's autoducking; separated stems do not
         if (mode !== 'stem_separation') payload.kind = 'voice'
         if (route.task) payload.seedAudioTask = route.task
+        if (args.sample_rate !== undefined) {
+          const sampleRate = num(args.sample_rate)
+          if (!SEED_AUDIO_SAMPLE_RATES.includes(sampleRate)) throw new ToolInputError(`sample_rate must be one of ${SEED_AUDIO_SAMPLE_RATES.join(', ')}`)
+          payload.sampleRate = sampleRate
+        }
         if (args.speed !== undefined) payload.speed = num(args.speed)
         if (args.pitch !== undefined) payload.pitch = num(args.pitch)
         let seconds: number | null = null
