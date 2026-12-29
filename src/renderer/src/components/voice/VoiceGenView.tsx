@@ -25,6 +25,8 @@ import { useProvidersStore } from '../../stores/providers-store'
 import { AUDIO_MODELS } from '../../lib/models'
 import { getAudioProvider } from '../../lib/audio'
 import { CHIP, POPUP, POPUP_TITLE } from './voice-ui'
+import { VoiceTagPicker } from './VoiceTagPicker'
+import { insertVoiceTag, voiceTagDialect, type VoiceTag } from './voice-tags'
 
 const ANY = '__any__'
 
@@ -567,6 +569,17 @@ export function VoiceGenView({
   const currentModel = providerModels.find(m => (m.t2aId || m.name) === ttsModel)
   const isSeedAudio = selectedEngine !== 'elevenlabs' && /seed-audio/.test(ttsModel)
   const perSecond = currentModel?.unit === 's' ? currentModel.prices[0]?.cost || 0 : 0
+  // Inline expression tags, only for the models whose docs list them
+  const tagDialect = isVcMode ? null : voiceTagDialect({ model: ttsModel })
+  const insertTag = (tag: VoiceTag) => {
+    const el = textareaRef.current
+    const next = insertVoiceTag(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, tag)
+    setText(next.text)
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(next.cursor, next.cursor)
+    })
+  }
   const estCost = perSecond * estSeconds
 
   const blocker: string | null = isGenerating ? null
@@ -872,7 +885,9 @@ export function VoiceGenView({
                   handleGenerate()
                 }
               }}
-              placeholder={'Escribí o pegá el texto que querés convertir en voz…\n\nGuiones, artículos, diálogos: textos largos funcionan perfecto.'}
+              placeholder={tagDialect
+                ? `Escribí o pegá el texto que querés convertir en voz…\n\nEj.: ${tagDialect.example}`
+                : 'Escribí o pegá el texto que querés convertir en voz…\n\nGuiones, artículos, diálogos: textos largos funcionan perfecto.'}
               className="flex-1 h-full w-full min-h-0 bg-transparent px-6 pt-6 pb-3 text-[15px] leading-7 text-surface-100 placeholder:text-surface-500 resize-none outline-none"
             />
           ) : vcAudio ? (
@@ -1236,6 +1251,9 @@ export function VoiceGenView({
                   </PopoverContent>
                 </Popover>
               )}
+
+              {/* Expression tags */}
+              {tagDialect && <VoiceTagPicker dialect={tagDialect} onInsert={insertTag} />}
 
               <div className="flex-1" />
 

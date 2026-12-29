@@ -32,6 +32,7 @@ export const MODEL_SKILL_GUIDE = {
   Seedance: 'seedance-2-5-prompt-writer',
   'HappyWan / Wan 4.0': 'happywan-prompt-writer',
   'Lip-sync, OmniHuman, Fabric and avatar models': 'avatar-creator',
+  'Seed Audio 1.5 (voices, narration, dialogue lines)': 'consistent-voices',
 } satisfies Record<string, SkillId>
 
 /** The skill that governs prompts for a model id or name, if there is one */
@@ -57,6 +58,17 @@ export function skillsForPiece(text: string): SkillId[] {
   return PIECE_SKILLS.filter((p) => p.test.test(t)).map((p) => p.skill)
 }
 
+/**
+ * Seed Audio has no saved voices and no seed: a voice only stays the same through the method of
+ * its skill. Refuses a voice generation once until the skill was read (or the warning was seen).
+ */
+export function voiceSkillNotice(): string | null {
+  const id: SkillId = 'consistent-voices'
+  if (within(readAt, id) || within(warnedAt, id)) return null
+  warnedAt.set(id, Date.now())
+  return `A Seed Audio voice keeps its timbre only through a voice master used as the audio reference of every line: read get_skill("${id}") and follow it (voice file, master, lines by reference, expression markup).`
+}
+
 /** What the agent still has to read before generating, or null when it can go ahead */
 export function skillNotice(prompt: string, model?: string, kind?: 'image' | 'video'): string | null {
   const forModel = skillForModel(model)
@@ -65,7 +77,7 @@ export function skillNotice(prompt: string, model?: string, kind?: 'image' | 'vi
     return `The model "${model}" has its own prompt skill: read get_skill("${forModel}") and rewrite the prompt with its method.`
   }
   // Any skill read recently means the agent already chose a method for this piece
-  if ([...readAt.keys()].some((id) => within(readAt, id))) return null
+  if ([...readAt.keys()].some((id) => id !== 'consistent-voices' && within(readAt, id))) return null
   const pieces = skillsForPiece(prompt).filter((id) => id !== forModel).slice(0, 2)
   // A still that is no other kind of piece is directed with the general image skill
   if (!pieces.length && kind === 'image') pieces.push('image-director')

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertCircle, AudioLines, ChevronDown, Copy, FolderOpen, Globe, Info, Loader, Mic, MonitorSpeaker, Plus,
-  RefreshCw, Search, Sparkles, Tags, Trash2, Upload, Wand2, X,
+  RefreshCw, Search, Sparkles, Trash2, Upload, Wand2, X,
 } from 'lucide-react'
 import { AudioLibraryPicker } from './AudioLibraryPicker'
 import { RecorderModal } from './RecorderModal'
@@ -11,6 +11,8 @@ import { VoiceAvatar } from './VoiceAvatar'
 import { VoiceHistorySidebar } from './VoiceHistorySidebar'
 import { ELEVENLABS_MODELS, parseAssetParams, prettifyElevenModelId } from './voice-constants'
 import { CHIP, POPUP, POPUP_TITLE } from './voice-ui'
+import { VoiceTagPicker } from './VoiceTagPicker'
+import { insertVoiceTag, voiceTagDialect, type VoiceTag } from './voice-tags'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SelectorOption } from '../ui/SelectorOption'
 import { ProviderLogo } from '../icons/ProviderLogos'
@@ -59,16 +61,6 @@ interface CloneEngine {
 const BYTEPLUS_ENGINE = 'byteplus-seedtts3'
 const ELEVEN_ENGINE = 'elevenlabs-ivc'
 const APIMART_ENGINE = 'apimart-seedaudio'
-/**
- * Seed TTS 3.0 audio tags (BytePlus docs, 82 in all): emotion and delivery go before the words they
- * colour, sounds go where they happen. They are English and count as characters.
- */
-const AUDIO_TAGS: { group: string; tags: string[] }[] = [
-  { group: 'Emoción', tags: ['[happy]', '[excited]', '[sad]', '[angry]', '[nervous]', '[sarcastic]', '[crying]'] },
-  { group: 'Forma de hablar', tags: ['[whispering]', '[shouting]', '[slow]', '[fast]', '[tired]', '[low pitch]', '[stammering]'] },
-  { group: 'Sonidos', tags: ['[laughs]', '[sighs]', '[gasps]', '[clears throat]', '[coughs]', '[inhales deeply]'] },
-]
-
 interface RefAudio { base64: string; mime: string; fileName: string; duration?: number }
 
 const MAX_REFERENCE_SECONDS = 30
@@ -563,20 +555,14 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
     }
   }
 
-  /** Puts an audio tag at the cursor (or over the selection) in the line's text */
-  const insertTag = (tag: string) => {
+  /** Puts a tag at the cursor (or over / around the selection) in the line's text */
+  const insertTag = (tag: VoiceTag) => {
     const el = textRef.current
-    const start = el?.selectionStart ?? text.length
-    const end = el?.selectionEnd ?? text.length
-    const before = text.slice(0, start)
-    const after = text.slice(end)
-    const insert = `${before && !/\s$/.test(before) ? ' ' : ''}${tag}${after && !/^\s/.test(after) ? ' ' : ''}`
-    const next = before + insert + after
-    setText(next)
+    const next = insertVoiceTag(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, tag)
+    setText(next.text)
     requestAnimationFrame(() => {
-      const pos = before.length + insert.length
       el?.focus()
-      el?.setSelectionRange(pos, pos)
+      el?.setSelectionRange(next.cursor, next.cursor)
     })
   }
 
@@ -640,6 +626,8 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
 
   const engineList = engines.length ? engines : [FALLBACK_ENGINE]
   const currentElevenModel = elevenModel || elevenDefaultModel
+  // ElevenLabs voices read tags only with the models that support them, so the chosen model decides
+  const tagDialect = selected ? voiceTagDialect({ engine: selected.engine, model: isElevenVoice ? currentElevenModel : undefined }) : null
   const elevenOptions = [
     ...elevenModels,
     ...ELEVENLABS_MODELS.filter((s) => !elevenModels.some((m) => m.id === s.value)).map((s) => ({ id: s.value, name: s.label, detail: undefined as string | undefined })),
@@ -1014,8 +1002,8 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
                     generate()
                   }
                 }}
-                placeholder={selected.audioTags
-                  ? `Escribe lo que dirá ${selected.name}…\n\nEj.: [whispering] No le digas a nadie. [laughs]`
+                placeholder={tagDialect
+                  ? `Escribe lo que dirá ${selected.name}…\n\nEj.: ${tagDialect.example}`
                   : `Escribe lo que dirá ${selected.name}…\n\nGuiones, artículos, diálogos: textos largos funcionan perfecto.`}
                 className="flex-1 h-full w-full min-h-0 bg-transparent px-6 pt-6 pb-3 text-[15px] leading-7 text-surface-100 placeholder:text-surface-500 resize-none outline-none"
               />
@@ -1105,38 +1093,15 @@ export function VoiceClonePanel({ onGenerated }: { voiceAssets?: any[]; onGenera
                     </PopoverContent>
                   </Popover>
 
-                  {/* Audio tags */}
-                  {selected.audioTags && (
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <button className={CHIP} title="Insertar etiquetas de audio en el texto"><Tags size={12} className="text-surface-400" /> Etiquetas</button>
-                      </PopoverTrigger>
-                      <PopoverContent side="top" align="start" sideOffset={6} className={`${POPUP} w-[340px] p-3`}>
-                        <div className="space-y-2.5">
-                          {AUDIO_TAGS.map((g) => (
-                            <div key={g.group}>
-                              <p className="eyebrow mb-1.5">{g.group}</p>
-                              <div className="flex flex-wrap gap-1">
-                                {g.tags.map((t) => (
-                                  <button
-                                    key={t}
-                                    type="button"
-                                    onClick={() => insertTag(t)}
-                                    className="h-6 px-2 rounded-md border border-surface-700 font-mono text-[10px] text-surface-300 hover:text-ink hover:border-surface-600 hover:bg-surface-800/60 transition-colors"
-                                  >
-                                    {t}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          ))}
-                          <p className="text-[10px] leading-relaxed text-surface-500">
-                            Emoción y forma de hablar van antes de las palabras; los sonidos, donde ocurren. Van en inglés y cuentan como caracteres.
-                            {(countByVoice.get(selected.id) || 0) === 0 ? ' La primera línea activa la voz en BytePlus ($2 una vez, salvo que uses un ID de la consola).' : ''}
-                          </p>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
+                  {/* Expression tags */}
+                  {tagDialect && (
+                    <VoiceTagPicker
+                      dialect={tagDialect}
+                      onInsert={insertTag}
+                      note={selected.engine === BYTEPLUS_ENGINE && (countByVoice.get(selected.id) || 0) === 0
+                        ? ' La primera línea activa la voz en BytePlus ($2 una vez, salvo que uses un ID de la consola).'
+                        : undefined}
+                    />
                   )}
 
                   <div className="flex-1" />

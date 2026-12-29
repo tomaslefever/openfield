@@ -1,4 +1,5 @@
 import { notifyAssetsChanged } from '../../ipc/assets'
+import { ELEVEN_TAG_SYNTAX } from '../voice-tags'
 import {
   MUSIC_MAX_SECONDS,
   MUSIC_MIN_SECONDS,
@@ -78,7 +79,7 @@ export function getVoiceTools(): McpTool[] {
     {
       name: 'voice_generate',
       title: 'Generate voice lines (ElevenLabs)',
-      description: 'Text-to-speech with ElevenLabs, one library audio asset per line (prompt = the line, model_used = elevenlabs:<voice_id>, so the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Settings default to those of the latest line made with the same voice (else eleven_v4, stability 0.5, similarity 0.75, style 0, speed 1). Spends the user\'s ElevenLabs credits: call with estimate_only: true first to get characters, credits and the estimated cost without generating. Audio tags like [pause] or [firmly] work with eleven_v3, eleven_v4 and eleven_v4_turbo (~100 ms latency, half the price per character of eleven_v4).',
+      description: 'Text-to-speech with ElevenLabs, one library audio asset per line (prompt = the line, model_used = elevenlabs:<voice_id>, so the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Settings default to those of the latest line made with the same voice (else eleven_v4, stability 0.5, similarity 0.75, style 0, speed 1). Spends the user\'s ElevenLabs credits: call with estimate_only: true first to get characters, credits and the estimated cost without generating. eleven_v4_turbo has ~100 ms latency and half the price per character of eleven_v4. Expression: ' + ELEVEN_TAG_SYNTAX,
       inputSchema: {
         type: 'object',
         properties: {

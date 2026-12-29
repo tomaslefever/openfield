@@ -1,6 +1,6 @@
 import { libraryConsultedWithin, markLibraryConsulted, searchLibraryPrompts, type PromptKind } from '../prompt-library'
 import { ToolInputError } from './types'
-import { skillNotice } from './skill-gate'
+import { skillNotice, voiceSkillNotice } from './skill-gate'
 
 /** How long one look at the prompt library covers the generations that follow */
 const LIBRARY_CHECK_WINDOW_MS = 45 * 60 * 1000
@@ -35,6 +35,11 @@ export function requireCreationGuidance(prompt: string, kind: PromptKind, model?
 /** Only the skill check, for tools that reuse a scene or an earlier generation */
 export function requireSkill(prompt: string, model?: string) {
   refuse([skillNotice(prompt, model)])
+}
+
+/** Voices made from a prompt (Seed Audio): the voice skill first */
+export function requireVoiceSkill() {
+  refuse([voiceSkillNotice()])
 }
 
 function refuse(notices: Array<string | null>) {
