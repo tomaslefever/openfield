@@ -336,7 +336,7 @@ export class KlingQueue extends EventEmitter implements RecoverableQueue {
     let localAssetId: string | null = null
     if (remoteUrl) {
       const fileName = `${fileId}.mp4`
-      const subDir = workspaceAssetSubDir('video', task.workspace_id || getTaskWorkspace(taskId))
+      const subDir = workspaceAssetSubDir('video', task.workspaceId || getTaskWorkspace(taskId))
       const localPath = `${subDir}/${fileName}`
       try {
         logRun(raw, taskId, 'download', `Downloading asset: ${remoteUrl.substring(0, 80)}...`)

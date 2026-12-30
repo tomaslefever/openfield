@@ -717,7 +717,7 @@ export class ReplicateQueue extends EventEmitter implements RecoverableQueue {
     }
 
     if (remoteUrl) {
-      const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
       const subDir = workspaceAssetSubDir(assetKind, taskWs)
       const defaultExt = assetKind === 'image' ? 'png' : assetKind === 'audio' ? 'mp3' : 'mp4'
       const defaultMime = assetKind === 'image' ? 'image/png' : assetKind === 'audio' ? 'audio/mpeg' : 'video/mp4'

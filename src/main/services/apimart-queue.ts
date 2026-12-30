@@ -1836,7 +1836,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       const ext = isImage ? 'png' : isAudio ? (isWav ? 'wav' : isMp3 ? 'mp3' : 'm4a') : 'mp4'
       const mime = isImage ? 'image/png' : isAudio ? (isWav ? 'audio/wav' : isMp3 ? 'audio/mpeg' : 'audio/mp4') : 'video/mp4'
       const fileName = `${assetId}.${ext}`
-      const taskWs = task.workspace_id || getTaskWorkspace(taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(taskId)
       const subDir = workspaceAssetSubDir(isImage ? 'image' : isAudio ? 'audio' : 'video', taskWs)
       const localPath = `${subDir}/${fileName}`
 
@@ -1895,7 +1895,7 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
       const isVideo = extra.kind === 'video'
       const extraExt = isVideo ? 'mp4' : /\.wav(\?|$)/i.test(extra.url) ? 'wav' : 'mp3'
       const extraMime = isVideo ? 'video/mp4' : extraExt === 'wav' ? 'audio/wav' : 'audio/mpeg'
-      const taskWs = task.workspace_id || getTaskWorkspace(taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(taskId)
       const extraDir = workspaceAssetSubDir(extra.kind, taskWs)
       let extraPath: string | null = null
       let extraSize = 0

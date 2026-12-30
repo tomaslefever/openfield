@@ -391,7 +391,7 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
     if (remoteUrl) {
       const ext = type === 'video' ? '.mp4' : type === 'audio' ? audioExt : '.png'
       let fileName = `${assetId}${ext}`
-      const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
       const subDir = workspaceAssetSubDir(type, taskWs)
       let localPath = `${subDir}/${fileName}`
 
@@ -478,7 +478,7 @@ export class TaskQueue extends EventEmitter implements RecoverableQueue {
     }
 
     if (extraAudioUrls.length > 0) {
-      const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
       const subDir = workspaceAssetSubDir('audio', taskWs)
       for (const [i, url] of extraAudioUrls.entries()) {
         const extraId = crypto.randomUUID()

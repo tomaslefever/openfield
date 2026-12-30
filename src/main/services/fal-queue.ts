@@ -1147,7 +1147,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
 
     if (remoteUrl) {
       const fileName = `${assetId}.mp4`
-      const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+      const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
       const subDir = workspaceAssetSubDir('video', taskWs)
       const localPath = `${subDir}/${fileName}`
 
@@ -1218,7 +1218,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     const mimeType = image.content_type || 'image/png'
     const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png'
     const fileName = `${assetId}.${ext}`
-    const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+    const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
     const subDir = workspaceAssetSubDir('image', taskWs)
     const localPath = `${subDir}/${fileName}`
 
@@ -1303,7 +1303,7 @@ export class FalQueue extends EventEmitter implements RecoverableQueue {
     const mimeType = (typeof audioData === 'object' && audioData?.content_type) || 'audio/mpeg'
     const ext = mimeType === 'audio/wav' || mimeType === 'audio/x-wav' ? 'wav' : mimeType === 'audio/ogg' ? 'ogg' : 'mp3'
     const fileName = `${assetId}.${ext}`
-    const taskWs = task.workspace_id || getTaskWorkspace(task.taskId)
+    const taskWs = task.workspaceId || getTaskWorkspace(task.taskId)
     const subDir = workspaceAssetSubDir('audio', taskWs)
     const localPath = `${subDir}/${fileName}`
 
