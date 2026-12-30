@@ -1,29 +1,12 @@
 /**
- * Templates distilled from creators' production guides (Higgsfield blog and workshop, December
- * 2026) and rewritten for Openfield: locations, clay and swatches, casting, video IDs, phone-shot
+ * Templates distilled from creators' production guides (December 2026) and rewritten for
+ * Openfield: locations, clay and swatches, casting, video IDs, phone-shot
  * selfies and one-take animated shorts. Wording is ours; the method behind each one is in the
  * skills film-production, ugc-reel-creator, motion-design and animated-shorts.
  *
  * Prompts name references as "Image 1", in the order they are passed to generate.
  */
 import { type BuiltinPrompt, type PromptVariable } from './types'
-
-const S = {
-  pipeline: { title: 'Higgsfield · Workshop "AI Filmmaking: The $2M Pipeline" (dic 2026)', url: 'https://higgsfield.ai' },
-  filmWorkflow: { title: '@sketchyphenomena · AI Film Workflow (dic 2026)', url: 'https://higgsfield.ai/@sketchyphenomena/blogs/ai-film-workflow' },
-  motion: { title: '@sanjii · Motion design with Claude Opus 5.6 (dic 2026)', url: 'https://higgsfield.ai/@sanjii/blogs/how-to-make-motion-design-with-claude-opus-5-6-skill-12-promptss' },
-  fivePrompts: { title: '@sanjii · 5 Things to Know and 5 Prompts to Try (dic 2026)', url: 'https://higgsfield.ai/@sanjii/blogs/claude-opus-5-6-5-things-to-know-and-5-prompts-to-try' },
-  ugc: { title: '@cicino1919 · Tu propio creador de UGC con IA (dic 2026)', url: 'https://higgsfield.ai/@cicino1919/blogs/c-mo-crear-tu-propio-creador-de-ugc-con-ia' },
-  fashion: { title: '@dash_directed · High Fashion (dic 2026)', url: 'https://higgsfield.ai/@dash_directed/blogs/high-fashion-prada-balenciaga-gucci-lv-moncler' },
-  wanAnimation: { title: '@higgsfield.studio · HappyWan For Animation (dic 2026)', url: 'https://higgsfield.ai/@higgsfield.studio/blogs/happywan-for-animation' },
-  wanDraft: { title: '@mintaka · Happy Wan draft mode (dic 2026)', url: 'https://higgsfield.ai/@mintaka/blogs/happy-wan-draft-mode' },
-  wanTutorial: { title: '@vishastudio · Happy WAN with skills and tutorial (dic 2026)', url: 'https://higgsfield.ai/@vishastudio/blogs/happy-wan-with-skills-and-tutorial' },
-  scale: { title: '@funnyuniverse · The Scale Blueprint (dic 2026)', url: 'https://higgsfield.ai/@funnyuniverse/blogs/how-to-make-ai-worlds-feel-truly-massive-the-scale-blueprint' },
-  directing: { title: '@sha_higgs · The Art of Directing AI Images (dic 2026)', url: 'https://higgsfield.ai/@sha_higgs/blogs/beyond-prompt-engineering-the-art-of-directing-ai-images' },
-  vector: { title: '@religiousotter1197 · Estilo Vox MOTION (dic 2026)', url: 'https://higgsfield.ai/@religiousotter1197/blogs/estilo-vox-motion' },
-  vectorEn: { title: '@sanjii · 100% Vox-style Motion Graphic (dic 2026)', url: 'https://higgsfield.ai/@sanjii/blogs/100-vox-style-motion-graphic' },
-  shorts: { title: '@mrmiro · AI Shorts with Claude Opus 5.6 and Muse Video 2 (dic 2026)', url: 'https://higgsfield.ai/@mrmiro/blogs/how-to-make-ai-shorts-with-claude-opus-5-6-and-muse-video-2-3-free-skills-that-save-your-credits' },
-}
 
 const IMG = ['nano-banana', 'seedream', 'gpt-image', 'flux', 'qwen-image']
 /** Video models that take images as references, not only as a start frame */
@@ -62,7 +45,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Sigue con "of:guide-location-reverse" para tener plano y contraplano.',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-location-reverse',
@@ -90,7 +72,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Compara ambos ángulos: mismos objetos, misma temperatura de color y sombras coherentes.',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-clay-layout',
@@ -116,7 +97,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Sigue con "of:guide-material-swatch" y luego "of:guide-clay-recombine".',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-material-swatch',
@@ -139,7 +119,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Funciona mejor con un modelo de look fotográfico.', 'Una muestra por material y todas con la misma luz.', 'Si el patrón se repite como baldosa, regenera.'],
     aspectRatios: ['1:1'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-clay-recombine',
@@ -165,7 +144,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Si queda gris en alguna zona, nombra esa superficie y su imagen. Repite desde los originales, no edites la edición.',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-location-test-clip',
@@ -190,7 +168,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Hazlo en borrador o en la resolución más baja.', 'Mira solo tres cosas: muebles quietos, color constante, sombras coherentes.', 'Después repite la prueba con el personaje en un primer plano y un plano abierto.'],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 5,
-    sources: [S.pipeline],
   },
 
   {
@@ -228,7 +205,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'No metas todo el mundo en un cuadro: haz varios planos desde dentro.',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
-    sources: [S.scale],
   },
   {
     id: 'of:guide-massive-world-move',
@@ -265,7 +241,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
     durationSeconds: 8,
-    sources: [S.scale],
   },
 
   // ─── Personajes ──────────────────────────────────────────────
@@ -294,7 +269,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Elige la cara primero y prueba el vestuario aparte. Después arma la hoja de personaje con el elegido como referencia.',
     ],
     aspectRatios: ['3:4', '4:5', '1:1'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-sheet-single-face',
@@ -317,7 +291,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Hoja nueva por cada estado (ropa mojada, herida), siempre desde la cara original.',
     ],
     aspectRatios: ['16:9'],
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-video-id',
@@ -348,7 +321,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 10,
-    sources: [S.pipeline],
   },
   {
     id: 'of:guide-prop-id',
@@ -371,7 +343,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Un solo mecanismo por clip.', 'Aprobado, adjúntalo como referencia de video junto a la imagen del objeto, en modelos que lo acepten.'],
     aspectRatios: ['16:9', '1:1'],
     durationSeconds: 5,
-    sources: [S.pipeline],
   },
 
   // ─── UGC selfie ──────────────────────────────────────────────
@@ -405,7 +376,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Revisa las marcas en cada video: así sabes si sigue siendo la misma cara.',
     ],
     aspectRatios: ['9:16', '3:4'],
-    sources: [S.ugc],
   },
   {
     id: 'of:guide-ugc-selfie-video',
@@ -440,7 +410,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16'],
     durationSeconds: 10,
-    sources: [S.ugc],
   },
   {
     id: 'of:guide-ugc-routine-jumpcuts',
@@ -477,7 +446,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16'],
     durationSeconds: 15,
-    sources: [S.ugc],
   },
 
   // ─── Motion design ───────────────────────────────────────────
@@ -514,7 +482,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'La animación final se hace en código, con texto real: ver la skill motion-design.',
     ],
     aspectRatios: ['16:9', '9:16'],
-    sources: [S.fivePrompts, S.motion],
   },
   {
     id: 'of:guide-room-after',
@@ -538,7 +505,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Superpón ambas imágenes: si las esquinas del cuarto no coinciden, repite desde el original.', 'Sigue con "of:guide-room-transition".'],
     aspectRatios: ['16:9', '9:16'],
-    sources: [S.motion],
   },
   {
     id: 'of:guide-room-transition',
@@ -567,7 +533,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 6,
-    sources: [S.motion],
   },
 
   {
@@ -594,7 +559,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Haz primero la lista de todo lo que aparece en más de un plano.', 'Aprueba cada elemento y ponle nombre antes de generar escenas.', 'Describe los rasgos; no nombres canales ni medios.'],
     aspectRatios: ['16:9', '1:1', '9:16'],
-    sources: [S.vectorEn, S.vector],
   },
   {
     id: 'of:guide-vector-scene',
@@ -626,7 +590,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Textos y cifras se agregan en el timeline o por código: el modelo los deforma.', 'Si la escena es sobre todo datos o mapas, hazla en código con la skill explainer-video.'],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 6,
-    sources: [S.vectorEn, S.vector],
   },
 
   // ─── Imágenes dirigidas ──────────────────────────────────────
@@ -655,7 +618,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Nombra cada elemento del dibujo: lo que no se nombra se interpreta.', 'Si agregas un personaje o producto, va como Image 2 con su propia función.'],
     aspectRatios: ['16:9', '21:9', '4:5', '9:16'],
-    sources: [S.directing],
   },
   {
     id: 'of:guide-editorial-ordinary-place',
@@ -688,7 +650,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Elige un lugar que diga algo de la prenda por contraste o por materia.', 'Si la prenda es real, pásala como referencia y descríbela igual.'],
     aspectRatios: ['4:5', '3:4', '9:16'],
-    sources: [S.directing],
   },
   {
     id: 'of:guide-impossible-space',
@@ -721,7 +682,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Rompe una sola ley; si se rompen varias, deja de sorprender.', 'La emoción de la figura debe explicar el espacio.'],
     aspectRatios: ['21:9', '16:9', '4:5'],
-    sources: [S.directing],
   },
 
   // ─── Moda y looks ────────────────────────────────────────────
@@ -752,7 +712,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Los accesorios de la cara (gafas) decláralos aquí y otra vez en el prompt del video.',
     ],
     aspectRatios: ['16:9', '3:2'],
-    sources: [S.fashion],
   },
   {
     id: 'of:guide-world-plate',
@@ -780,7 +739,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Mantén cámara, lente y horizonte iguales en toda la serie de looks.', 'Las cuatro zonas se repiten en el prompt del video con las mismas palabras.'],
     aspectRatios: ['16:9', '9:16'],
-    sources: [S.fashion],
   },
   {
     id: 'of:guide-room-to-world',
@@ -813,7 +771,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Superpón el resultado con la foto original: el suelo y el horizonte deben coincidir.', 'Cada edición parte de la foto original, no de otra edición.'],
     aspectRatios: ['16:9', '9:16'],
-    sources: [S.fashion],
   },
   {
     id: 'of:guide-look-clip',
@@ -855,7 +812,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 4,
-    sources: [S.fashion],
   },
 
   // ─── HappyWan ────────────────────────────────────────────────
@@ -918,7 +874,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['16:9', '9:16', '3:4'],
     durationSeconds: 45,
-    sources: [S.wanAnimation, S.wanDraft, S.wanTutorial],
   },
 
   // ─── Shorts animados ─────────────────────────────────────────
@@ -951,7 +906,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
       'Si el plano recorre mucho, haz dos cuadros: cómo abre y cómo termina.',
     ],
     aspectRatios: ['9:16'],
-    sources: [S.shorts],
   },
   {
     id: 'of:guide-scene-clip',
@@ -980,7 +934,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Primera prueba: la escena de look más difícil, una sola generación.', 'Si sale con aspecto de maqueta, revisa el cuadro antes que el prompt.'],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 5,
-    sources: [S.shorts],
   },
   {
     id: 'of:guide-one-take-shots',
@@ -1024,7 +977,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16'],
     durationSeconds: 30,
-    sources: [S.shorts],
   },
   {
     id: 'of:guide-one-take-voice',
@@ -1069,7 +1021,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16'],
     durationSeconds: 30,
-    sources: [S.shorts],
   },
   {
     id: 'of:guide-continuous-explainer',
@@ -1111,7 +1062,6 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 30,
-    sources: [S.shorts, S.fivePrompts],
   },
   {
     id: 'of:guide-scale-dive',
@@ -1142,6 +1092,5 @@ export const GUIDE_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 15,
-    sources: [S.fivePrompts],
   },
 ]

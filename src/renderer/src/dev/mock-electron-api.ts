@@ -368,6 +368,11 @@ const known: Record<string, Record<string, (...args: any[]) => any>> = {
       { id: 'eleven_turbo_v2_5', label: 'Eleven Turbo v2.5', detail: 'Rápido y barato' },
     ],
   },
+  // The real built-in templates, loaded on demand (see mock-prompts.ts)
+  prompts: {
+    builtin: async () => (await import('./mock-prompts')).mockBuiltinPrompts(),
+    taxonomy: async () => (await import('./mock-prompts')).mockPromptTaxonomy(),
+  },
   balances: { list: () => balances },
   // Not real keys: just enough for the app to treat these providers as configured
   settings: { get: (key: string) => (sampleSettings as any)[key] ?? null, getAll: () => sampleSettings, set: () => true },
