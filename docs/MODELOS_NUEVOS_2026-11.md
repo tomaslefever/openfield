@@ -740,7 +740,8 @@ convierten a `es-ES` y `pt-BR`.
 - **Comparador de precios**: pestaña nueva **Audio** con la familia Seed Audio 1.5 (precio por minuto).
 - **MCP**: herramienta nueva `seed_audio_generate` con los cuatro modos y los cuatro proveedores;
   `estimate_only: true` devuelve tarifa y costo estimado sin generar. Los modos de video, doblaje y
-  separación solo están aquí; no tienen interfaz.
+  separación solo están aquí; no tienen interfaz. `sample_rate` (8000–48000 Hz) fija la frecuencia
+  de muestreo de la salida en fal, APIMart y BytePlus; KIE no tiene ese campo y lo ignora.
 - Cada pista de una separación y el video doblado entran a la biblioteca como assets aparte.
 
 ### Supuestos y límites

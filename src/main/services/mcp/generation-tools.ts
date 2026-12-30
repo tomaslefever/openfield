@@ -10,11 +10,12 @@ import { getActiveWorkspaceId, getWorkspace, listWorkspaces, ensureWorkspaceDirs
 import { getProviderQueue } from '../task-recovery'
 import { normalizeProvider, routeModelToProvider, type QueueProvider } from '../provider-router'
 import { notifyAssetsChanged, notifyAssetUpdated } from '../../ipc/assets'
-import { requireCreationGuidance, requireSkill } from './library-gate'
+import { requireCreationGuidance, requireSkill, requireVoiceSkill } from './library-gate'
 import { IMAGE_MODELS } from '../kie/models'
 import { pVideo2Kind, routePVideo2Model } from '../pruna/inputs'
 import { KIE_SEED_AUDIO_T2A, KIE_SEED_AUDIO_V2A, KIE_SEED_AUDIO_DUBBING, KIE_SEED_AUDIO_SEPARATION, SEED_AUDIO_LANGUAGES, normalizeSeedAudioLanguage } from '../kie/seed-audio'
 import { BYTEPLUS_SEED_AUDIO_MODEL, generateBytePlusSeedAudio } from '../byteplus-seed-audio'
+import { SEED_AUDIO_MARKUP } from '../voice-tags'
 // Each queue registers itself as a recoverable provider when its module loads
 import '../task-queue'
 import '../fal-queue'
@@ -501,6 +502,9 @@ const SEED_AUDIO_PROVIDER_LABEL: Record<SeedAudioProvider, string> = {
   kie: 'Kie.ai', fal: 'fal.ai', apimart: 'APIMart', byteplus: 'BytePlus ModelArk',
 }
 
+// Output sample rates the fal, APIMart and BytePlus queues forward; KIE has no such field
+const SEED_AUDIO_SAMPLE_RATES = [8000, 16000, 24000, 32000, 44100, 48000]
+
 const SEED_AUDIO_ROUTES: Record<SeedAudioProvider, Record<SeedAudioMode, SeedAudioRoute>> = {
   kie: {
     text_to_audio: { model: KIE_SEED_AUDIO_T2A, usdPerSecond: 0.00225 },
@@ -974,7 +978,7 @@ export function getGenerationTools(): McpTool[] {
     {
       name: 'seed_audio_generate',
       title: 'Seed Audio 1.5 (ByteDance)',
-      description: 'ByteDance Seed Audio 1.5 on Kie.ai, fal.ai, APIMart or BytePlus ModelArk, into the library as audio assets. Modes: text_to_audio (speech, sound effects and ambience from a prompt; put spoken words in quotes; up to 6 reference audios of 2–30 s clone voices, named "Audio 1", "Audio 2"… in the prompt, or one reference image sets the scene), video_to_audio (a video + prompt → a matching audio track), video_translation (a video spoken in Chinese or English → dubbed into target_language; fal, APIMart and BytePlus also return the dubbed video) and stem_separation (one audio → one asset per track: voice, music, effects). Billed per second of output; estimate_only: true returns the rate and, when the length is known, the estimated cost without generating. kie, fal and apimart queue a task (wait_for_tasks); byteplus answers in the same call (dubbing takes around 10 minutes) and only takes videos as public URLs. Never tested live in this build: check the first result.',
+      description: 'ByteDance Seed Audio 1.5 on Kie.ai, fal.ai, APIMart or BytePlus ModelArk, into the library as audio assets. Modes: text_to_audio (speech, sound effects and ambience from a prompt; put spoken words in quotes; up to 6 reference audios of 2–30 s clone voices, named "Audio 1", "Audio 2"… in the prompt, or one reference image sets the scene), video_to_audio (a video + prompt → a matching audio track), video_translation (a video spoken in Chinese or English → dubbed into target_language; fal, APIMart and BytePlus also return the dubbed video) and stem_separation (one audio → one asset per track: voice, music, effects). Billed per second of output; estimate_only: true returns the rate and, when the length is known, the estimated cost without generating. kie, fal and apimart queue a task (wait_for_tasks); byteplus answers in the same call (dubbing takes around 10 minutes) and only takes videos as public URLs. ' + SEED_AUDIO_MARKUP + ' Voices and spoken lines: read get_skill("consistent-voices") first (voice master as the reference of every line); without it the first text_to_audio call is refused once. Only text_to_audio on APIMart (with reference audio, WAV and sample_rate) has been run live: check the first result of any other mode or provider.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -988,6 +992,7 @@ export function getGenerationTools(): McpTool[] {
           audio_asset_id: { type: 'string', description: 'Audio to split, for stem_separation (2–360 s)' },
           target_language: { type: 'string', description: `For video_translation: ${SEED_AUDIO_LANGUAGES.join(', ')}` },
           output_format: { type: 'string', enum: ['mp3', 'wav'], description: 'Default mp3' },
+          sample_rate: { type: 'number', enum: SEED_AUDIO_SAMPLE_RATES, description: 'Output sample rate in Hz (fal, APIMart, BytePlus; ignored by KIE). Default: the provider\'s own' },
           speed: { type: 'number', minimum: 0.5, description: '0.5..2 (fal, APIMart, BytePlus; ignored by KIE)' },
           pitch: { type: 'number', description: '-12..12 semitones (fal, APIMart, BytePlus; ignored by KIE)' },
           estimate_only: { type: 'boolean', description: 'Only return the price and estimated cost; nothing is generated or charged' },
@@ -1007,6 +1012,11 @@ export function getGenerationTools(): McpTool[] {
         // Spoken output counts as a voice for the Timeline's autoducking; separated stems do not
         if (mode !== 'stem_separation') payload.kind = 'voice'
         if (route.task) payload.seedAudioTask = route.task
+        if (args.sample_rate !== undefined) {
+          const sampleRate = num(args.sample_rate)
+          if (!SEED_AUDIO_SAMPLE_RATES.includes(sampleRate)) throw new ToolInputError(`sample_rate must be one of ${SEED_AUDIO_SAMPLE_RATES.join(', ')}`)
+          payload.sampleRate = sampleRate
+        }
         if (args.speed !== undefined) payload.speed = num(args.speed)
         if (args.pitch !== undefined) payload.pitch = num(args.pitch)
         let seconds: number | null = null
@@ -1061,6 +1071,8 @@ export function getGenerationTools(): McpTool[] {
         if (args.estimate_only === true) {
           return { provider: SEED_AUDIO_PROVIDER_LABEL[providerKey], model: route.model, mode, ...estimate, note: 'Nothing was generated. Call again without estimate_only to run it.' }
         }
+        // A voice from a prompt stays the same only with the method of its skill
+        if (mode === 'text_to_audio') requireVoiceSkill()
 
         if (providerKey === 'byteplus') {
           const result = await generateBytePlusSeedAudio(payload)

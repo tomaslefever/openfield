@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { clonedVoiceTagSyntax } from '../voice-tags'
 import os from 'os'
 import path from 'path'
 import fs from 'fs/promises'
@@ -100,6 +101,7 @@ const describeVoice = (v: ReturnType<typeof listClonedVoices>[number]) => ({
   model: v.engineLabel,
   usdPer1kChars: v.usdPer1kChars,
   audioTags: v.audioTags,
+  tagSyntax: clonedVoiceTagSyntax(v.engine),
   language: v.language,
   referenceSeconds: v.referenceSeconds,
   referenceText: v.referenceText,
@@ -139,7 +141,7 @@ export function getVoiceCloneTools(): McpTool[] {
     {
       name: 'cloned_voice_list',
       title: 'List cloned voices',
-      description: 'List the voices the user cloned in Voice Studio (fal.ai Qwen3-TTS 1.7B, Replicate Qwen3-TTS, ElevenLabs Instant Voice Cloning or BytePlus Seed TTS 3.0), each with its engine, price per 1,000 characters and whether it reads audio tags. Use the id as voice_id in cloned_voice_generate. New voices are cloned with cloned_voice_create, or by the user in the app (Voice Studio → Clonar voz).',
+      description: 'List the voices the user cloned in Voice Studio (fal.ai Qwen3-TTS 1.7B, Replicate Qwen3-TTS, ElevenLabs Instant Voice Cloning or BytePlus Seed TTS 3.0), each with its engine, price per 1,000 characters and tagSyntax: how that voice takes expression tags in the text (null = it reads none). Use the id as voice_id in cloned_voice_generate. New voices are cloned with cloned_voice_create, or by the user in the app (Voice Studio → Clonar voz).',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: READ_ONLY,
       handler: async () => {
@@ -168,6 +170,7 @@ export function getVoiceCloneTools(): McpTool[] {
           maxSeconds: e.maxSeconds,
           idealLength: e.idealLength,
           audioTags: e.audioTags,
+          tagSyntax: clonedVoiceTagSyntax(e.id),
           note: e.note,
         }))
         return { count: engines.length, engines }
@@ -312,7 +315,7 @@ export function getVoiceCloneTools(): McpTool[] {
     {
       name: 'cloned_voice_generate',
       title: 'Generate voice lines (cloned voice)',
-      description: "Text-to-speech in one of the user's cloned voices (cloned_voice_list) with the engine it was cloned on (fal.ai or Replicate Qwen3-TTS, ElevenLabs, or BytePlus Seed TTS 3.0), one library audio asset per line (prompt = the line; the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Voices with audioTags: true (Seed TTS 3.0) read English audio tags in square brackets inside the text — emotion or delivery before the words ([whispering], [excited], [sarcastic], [slow]), sounds where they happen ([laughs], [sighs], [clears throat]) — and take `instructions` for the overall style; tags count as characters. Costs the voice's usdPer1kChars (about $0.02–0.09 per 1,000 characters) on the user's provider account; a Seed TTS voice also costs $2 once, on its first line: call with estimate_only: true first.",
+      description: "Text-to-speech in one of the user's cloned voices (cloned_voice_list) with the engine it was cloned on (fal.ai or Replicate Qwen3-TTS, ElevenLabs, or BytePlus Seed TTS 3.0), one library audio asset per line (prompt = the line; the Timeline treats them as voices for autoducking). Several lines per call, generated in order; a failing line is reported and the rest still run. Expression tags differ by engine: follow the voice's tagSyntax from cloned_voice_list (ElevenLabs voices read [whispers]-style tags with eleven_v3 / v4 / v4_turbo, Seed TTS 3.0 a closed list of [tags], Seed Audio 1.5 vocal sounds like <a soft sigh>; Qwen3-TTS reads none, so write no tags for it). Costs the voice's usdPer1kChars (about $0.02–0.09 per 1,000 characters) on the user's provider account; a Seed TTS voice also costs $2 once, on its first line: call with estimate_only: true first.",
       inputSchema: {
         type: 'object',
         properties: {
