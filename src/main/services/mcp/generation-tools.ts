@@ -377,6 +377,9 @@ function summarizeAsset(asset: any) {
     archived: Boolean(asset.isArchived),
     tags: asset.tags ? String(asset.tags).split(',').filter(Boolean) : [],
     taskId: asset.taskId || null,
+    // recorded = what the provider charged; estimated = catalog price stored by the app
+    costUsd: Number(asset.creditsUsed) > 0 ? Math.round((Number(asset.creditsUsed) / 200) * 10000) / 10000 : asset.costEstimate ?? null,
+    costSource: Number(asset.creditsUsed) > 0 ? 'recorded' : asset.costEstimate != null ? 'estimated' : null,
     createdAt: asset.createdAt ? new Date(asset.createdAt).toISOString() : null,
   }
 }

@@ -26,6 +26,29 @@ function logRun(raw: any, taskId: string, step: string, message: string, payload
   } catch {}
 }
 
+/** Recorded costs are stored as credits, 200 per dollar (CREDITS_PER_DOLLAR in the renderer). */
+const CREDITS_PER_DOLLAR = 200
+const COST_BACKFILL_DAYS = 7
+const COST_BACKFILL_MAX = 300
+
+/**
+ * What APIMart charged for a finished task, as credits. The status response carries it as `cost`,
+ * in the dollars of the account balance (docs.apimart.ai/en/api-reference/tasks/status), so
+ * reference images and token settlement are already in it. Null when the response has none.
+ */
+function apimartTaskCostCredits(statusRes: ApimartTaskStatusResponse | null | undefined): number | null {
+  const data: any = statusRes?.data || statusRes
+  const dollars = Number(data?.cost)
+  if (data?.cost == null || !Number.isFinite(dollars) || dollars <= 0) return null
+  return Math.round(dollars * CREDITS_PER_DOLLAR * 10000) / 10000
+}
+
+/** Both figures as APIMart sent them, kept in the log so the unit can be checked against the balance. */
+function apimartRawCost(statusRes: ApimartTaskStatusResponse | null | undefined): { cost: unknown; credits_cost: unknown } {
+  const data: any = statusRes?.data || statusRes
+  return { cost: data?.cost ?? null, credits_cost: data?.credits_cost ?? null }
+}
+
 const HTTP_RE = /^https?:\/\//i
 
 function clampInt(value: any, min: number, max: number, fallback: number): number {
@@ -1815,10 +1838,18 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     const taskPayload = typeof task.payload === 'string' ? JSON.parse(task.payload) : (task.payload || {})
     const assetId = crypto.randomUUID()
     const remoteUrl = this.extractOutputUrl(statusRes)
+    // The real charge, on the task and on its first asset (a task is billed once)
+    const costCredits = apimartTaskCostCredits(statusRes)
+    if (costCredits != null) {
+      logRun(raw, taskId, 'cost', `Coste informado por APIMart: $${(costCredits / CREDITS_PER_DOLLAR).toFixed(4)}`, apimartRawCost(statusRes))
+      raw.prepare('UPDATE tasks SET credits_used = ? WHERE task_id = ?').run(costCredits, taskId)
+    }
+    // Without a cost no 'cost' line is logged, so backfillCosts asks again on the next start
 
-    const updatePlaceholder = (fields: Record<string, any>) => {
+    const updatePlaceholder = (rawFields: Record<string, any>) => {
       const placeholder = raw.prepare('SELECT id FROM assets WHERE task_id = ? ORDER BY created_at ASC LIMIT 1').get(taskId) as any
       if (!placeholder) return null
+      const fields = costCredits != null ? { ...rawFields, credits_used: costCredits } : rawFields
       const sets = Object.keys(fields).map((k) => `${k} = ?`).join(', ')
       raw.prepare(`UPDATE assets SET ${sets}, updated_at = ? WHERE id = ?`)
         .run(...Object.values(fields), Date.now(), placeholder.id)
@@ -1968,6 +1999,48 @@ export class ApimartQueue extends EventEmitter implements RecoverableQueue {
     raw.save()
   }
 
+  /**
+   * Fills in the real cost of tasks that finished before it was recorded, or whose status came
+   * back without one: asks APIMart once per task of the last days. A task that was asked leaves
+   * a 'cost' line in its log and is not asked again.
+   */
+  async backfillCosts(): Promise<{ asked: number; saved: number }> {
+    const raw = getRawDb()
+    const since = Date.now() - COST_BACKFILL_DAYS * 24 * 60 * 60 * 1000
+    const rows = raw.prepare(
+      `SELECT task_id, type, payload, external_id FROM tasks
+       WHERE provider = 'apimart' AND status = 'completed' AND external_id IS NOT NULL AND external_id != ''
+         AND COALESCE(credits_used, 0) = 0 AND completed_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM run_logs l WHERE l.task_id = tasks.task_id AND l.step = 'cost')
+       ORDER BY completed_at DESC LIMIT ?`
+    ).all(since, COST_BACKFILL_MAX) as any[]
+    let saved = 0
+    for (const row of rows) {
+      const taskId = row.taskId || row.task_id
+      const externalId = row.externalId || row.external_id
+      try {
+        const statusRes = await this.getStatus(row, externalId)
+        const costCredits = apimartTaskCostCredits(statusRes)
+        if (costCredits != null) {
+          raw.prepare('UPDATE tasks SET credits_used = ? WHERE task_id = ?').run(costCredits, taskId)
+          raw.prepare(
+            'UPDATE assets SET credits_used = ? WHERE id = (SELECT id FROM assets WHERE task_id = ? ORDER BY created_at ASC LIMIT 1)'
+          ).run(costCredits, taskId)
+          logRun(raw, taskId, 'cost', `Coste informado por APIMart (recuperado): $${(costCredits / CREDITS_PER_DOLLAR).toFixed(4)}`, apimartRawCost(statusRes))
+          saved++
+        } else {
+          logRun(raw, taskId, 'cost', 'APIMart no informó el coste de esta tarea')
+        }
+      } catch (err: any) {
+        // No log line: the task is asked again on the next start
+        console.warn('[ApimartQueue] cost backfill failed for', taskId, err?.message)
+      }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    if (rows.length > 0) raw.save()
+    return { asked: rows.length, saved }
+  }
+
   // ─── RecoverableQueue (see task-recovery.ts) ─────────────────
 
   async checkRemote(task: any, apimartTaskId: string): Promise<RemoteTaskStatus> {
@@ -2004,6 +2077,13 @@ let globalQueue: ApimartQueue | null = null
 export function getApimartQueue(apiKey: string): ApimartQueue {
   if (!globalQueue) {
     globalQueue = new ApimartQueue(apiKey)
+    // Once per run, away from start-up work
+    const queue = globalQueue
+    setTimeout(() => {
+      queue.backfillCosts()
+        .then((r) => { if (r.asked > 0) console.log(`[ApimartQueue] cost backfill: ${r.saved}/${r.asked} tasks`) })
+        .catch((err) => console.warn('[ApimartQueue] cost backfill failed:', err?.message))
+    }, 20000)
   } else {
     globalQueue.setApiKey(apiKey)
   }
