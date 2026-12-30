@@ -41,6 +41,9 @@ export interface BuiltinReference {
   sourceUrl?: string
   license?: string
   date?: string
+  /** Pixel size of a bundled image */
+  width?: number
+  height?: number
 }
 
 export interface PromptTaxonomy {
@@ -68,6 +71,8 @@ export interface BuiltinTemplate {
   references: BuiltinReference[]
   sources: { title: string; url: string }[]
   review: PromptReview
+  /** Day the template joined the library (YYYY-MM-DD); the list arrives newest first */
+  addedAt?: string
 }
 
 export interface PromptReference {
@@ -172,7 +177,8 @@ export const usePromptLibraryStore = create<PromptLibraryState>((set, get) => ({
       const row = await a.create(entry)
       if (row) {
         const e = toEntry(row)
-        set((s) => ({ entries: [...s.entries, e] }))
+        // Newest first, like the list the database returns
+        set((s) => ({ entries: [e, ...s.entries] }))
         return e
       }
     } catch (err) {
@@ -185,7 +191,7 @@ export const usePromptLibraryStore = create<PromptLibraryState>((set, get) => ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
-    set((s) => ({ entries: [...s.entries, e] }))
+    set((s) => ({ entries: [e, ...s.entries] }))
     return e
   },
 

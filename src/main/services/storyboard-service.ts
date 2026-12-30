@@ -369,6 +369,9 @@ export function getTask(taskId: string): any {
     progress: row.progress ?? 0,
     resultAssetId: row.resultAssetId || null,
     creditsUsed: row.creditsUsed ?? null,
+    // Real charge in dollars when the provider reported one (credits are 200 per dollar), else the stored estimate
+    costUsd: Number(row.creditsUsed) > 0 ? Math.round((Number(row.creditsUsed) / 200) * 10000) / 10000 : row.costEstimate ?? null,
+    costSource: Number(row.creditsUsed) > 0 ? 'recorded' : row.costEstimate != null ? 'estimated' : null,
     createdAt: row.createdAt,
     startedAt: row.startedAt ?? null,
     completedAt: row.completedAt ?? null,

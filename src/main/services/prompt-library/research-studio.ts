@@ -1,39 +1,14 @@
 /**
- * Higgsfield-equivalent templates. Higgsfield is Openfield's quality benchmark: each template
- * deconstructs one of its apps or presets (public API docs at docs.higgsfield.ai, its MIT
- * skills repo, its public catalogs and blog) and reproduces it with prompts for cheaper models
- * available in Openfield. Wording is ours; Higgsfield images are linked (© Higgsfield), not bundled.
+ * Studio templates: closed controls (character traits, direction controls, camera presets, shoot
+ * modes) written as prompts for the models available in Openfield. Wording is ours.
  */
-import { type BuiltinPrompt, type BuiltinReference } from './types'
-
-const HF = {
-  influencerApi: { title: 'Higgsfield API · AI Influencer trait catalog (public)', url: 'https://api.higgsfield.ai/models/higgsfield/ai-influencer/options' },
-  influencer: { title: 'Higgsfield · AI Influencer', url: 'https://higgsfield.ai/ai-influencer' },
-  cinema: { title: 'Higgsfield API · Cinema Studio 4.0 schema', url: 'https://docs.higgsfield.ai/docs/models/cinema-studio-4/generate.md' },
-  cinemaBlog: { title: 'Higgsfield · Cinema Studio 4.0 (Aug 2026)', url: 'https://higgsfield.ai/blog/cinema-studio-4-0' },
-  cameraBlog: { title: 'Higgsfield · AI video camera control (Oct 2026)', url: 'https://higgsfield.ai/blog/ai-video-camera-control' },
-  cameraControls: { title: 'Higgsfield · Camera Controls (65 presets)', url: 'https://higgsfield.ai/camera-controls' },
-  skills: { title: 'higgsfield-ai/skills (MIT) · prompt engineering, marketing modes, workflows', url: 'https://github.com/higgsfield-ai/skills' },
-  soul: { title: 'Higgsfield API · Soul 2.0', url: 'https://docs.higgsfield.ai/docs/models/soul-2/generate.md' },
-  soulId: { title: 'Higgsfield API · Soul ID', url: 'https://docs.higgsfield.ai/docs/models/soul-id/create-character.md' },
-  marketing: { title: 'Higgsfield API · Marketing Studio', url: 'https://docs.higgsfield.ai/docs/models/marketing-studio-image/generate-and-edit.md' },
-  ads: { title: 'Higgsfield API · Ads Studio (Sep 2026)', url: 'https://docs.higgsfield.ai/docs/models/ads-studio/generate.md' },
-  katana: { title: 'Higgsfield · Katana (Oct 2026)', url: 'https://higgsfield.ai/blog/higgsfield-katana' },
-  changelog: { title: 'Higgsfield · Changelog', url: 'https://higgsfield.ai/creator-hub/changelog' },
-}
-
-const HF_LICENSE = '© Higgsfield; enlazado desde su sitio'
-function hf(url: string, caption: string, sourceUrl: string, date?: string): BuiltinReference {
-  return { url, caption, credit: 'Higgsfield', sourceUrl, license: HF_LICENSE, date }
-}
-const motion = (id: string) => `https://static.higgsfield.ai/${id}.webp`
-const CAMERA_PAGE = 'https://higgsfield.ai/camera-controls'
+import { type BuiltinPrompt } from './types'
 
 /**
- * Higgsfield's 65 camera presets, grouped, each as one sentence a video model follows.
+ * 65 camera presets, grouped, each as one sentence a video model follows.
  * Our own phrasing of what each preset does on screen.
  */
-export const HF_CAMERA_MOVES: Record<string, string> = {
+export const CAMERA_MOVES: Record<string, string> = {
   // Push / zoom
   'Dolly In': 'the camera glides steadily forward toward the subject, from medium shot to close-up',
   'Dolly Out': 'the camera glides steadily backward, revealing more of the surroundings',
@@ -109,7 +84,7 @@ export const HF_CAMERA_MOVES: Record<string, string> = {
   'General': 'natural, motivated camera movement chosen to suit the action',
 }
 
-const CAMERA_GUIDE = Object.entries(HF_CAMERA_MOVES).map(([name, sentence]) => `${name}: ${sentence}.`)
+const CAMERA_GUIDE = Object.entries(CAMERA_MOVES).map(([name, sentence]) => `${name}: ${sentence}.`)
 
 const CAMERA_TEMPLATE =
   '{{subject}} {{action}} in {{setting}}. Camera: {{move}}, {{speed}}, ending on {{end_frame}}. ' +
@@ -131,16 +106,16 @@ function cameraVars(move: string, endFrame: string) {
 
 const CAMERA_MODELS = ['kling', 'seedance', 'wan', 'hailuo', 'veo']
 
-export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
+export const STUDIO_PROMPTS: BuiltinPrompt[] = [
   // ─── Personajes ──────────────────────────────────────────────
   {
     id: 'of:hf-ai-influencer-sheet',
-    name: 'AI Influencer: personaje por rasgos (equivalente Higgsfield)',
+    name: 'Influencer virtual: personaje por rasgos',
     kind: 'image',
     category: 'character',
     description:
-      'Reproduce el AI Influencer de Higgsfield (oct. 2026): el personaje se define con rasgos cerrados (género, origen, edad, piel, cuerpo, ojos, rostro, pelo, rasgos distintivos, estética, accesorios) + un brief + hasta 3 prendas de referencia, y sale como hoja retrato + cuerpo entero. Con Nano Banana 2 / Seedream 5 cuesta una fracción.',
-    tags: ['ai influencer', 'influencer', 'avatar', 'higgsfield', 'personaje', 'character sheet', 'rasgos', 'embajador', 'modelo virtual', 'ugc'],
+      'Un influencer virtual definido con rasgos cerrados (género, origen, edad, piel, cuerpo, ojos, rostro, pelo, rasgos distintivos, estética, accesorios) + un brief + hasta 3 prendas de referencia, que sale como hoja retrato + cuerpo entero. Pensado para Nano Banana 2 / Seedream 5.',
+    tags: ['ai influencer', 'influencer', 'avatar', 'personaje', 'character sheet', 'rasgos', 'embajador', 'modelo virtual', 'ugc'],
     models: ['nano-banana', 'seedream', 'gpt-image', 'flux'],
     types: ['character-sheet', 'consistency', 'ugc'],
     template:
@@ -173,26 +148,24 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
       { name: 'brief', description: 'Brief libre de personalidad/contexto', example: 'Warm, curious, always mid-laugh; feels like a friend who works at the café.', optional: true },
     ],
     guidance: [
-      'Así lo descompone Higgsfield: categorías cerradas con máximo por categoría (proporciones ≤2, rasgos faciales ≤4, distintivos ≤2, accesorios ≤3) + brief de hasta 4.000 caracteres + foto de identidad opcional + hasta 3 prendas de referencia + semilla.',
-      'Pipeline Higgsfield → Openfield: hoja retrato + cuerpo entero (Nano Banana 2 / Seedream 5) → animación con motion transfer (Kling 3.0 Motion Control o un clip de referencia de 3–30 s).',
+      'Categorías cerradas con un máximo por categoría (proporciones ≤2, rasgos faciales ≤4, distintivos ≤2, accesorios ≤3) + brief de hasta 4.000 caracteres + foto de identidad opcional + hasta 3 prendas de referencia + semilla.',
+      'Pipeline: hoja retrato + cuerpo entero (Nano Banana 2 / Seedream 5) → animación con motion transfer (Kling 3.0 Motion Control o un clip de referencia de 3–30 s).',
       'Con foto de identidad: adjúntala como image 1 y añade "use image 1 as the exclusive reference for the face". Prendas: images 2–4 con su rol.',
       'Guarda la línea Identity / Face / Hair / Distinctive como biblia del personaje y pégala igual en cada prompt de la campaña.',
-      'Equivalente a Soul ID sin entrenar: un pack de 3–5 recortes de cara como referencias en cada generación.',
+      'Identidad consistente sin entrenar un modelo: un pack de 3–5 recortes de cara como referencias en cada generación.',
     ],
     aspectRatios: ['16:9', '3:2'],
-    references: [hf('https://static.higgsfield.ai/ai-influencer/design-update/2026-10-02/sidebar/average.webp', 'AI Influencer: tipo de personaje "Average"', 'https://higgsfield.ai/ai-influencer', '2026-10-02')],
-    sources: [HF.influencerApi, HF.influencer, HF.soulId, HF.skills],
   },
 
-  // ─── Cinema Studio ───────────────────────────────────────────
+  // ─── Dirección ───────────────────────────────────────────────
   {
     id: 'of:hf-cinema-studio-director',
-    name: 'Cinema Studio: plano dirigido por controles (equivalente Higgsfield)',
+    name: 'Plano dirigido por controles: género, lente, luz y ritmo',
     kind: 'video',
     category: 'storyboard',
     description:
-      'Reproduce Cinema Studio 4.0 (ago. 2026): los controles de dirección (género, época, cámara, lente, apertura, luz, paleta, ritmo y movimiento) se traducen a frases fijas antes de la escena. Higgsfield lo corre sobre Seedance 2.5; en Openfield, Seedance 2.5 por MachGen/KIE a menos de la mitad del costo.',
-    tags: ['cinema studio', 'higgsfield', 'cinematográfico', 'director', 'género', 'lente', 'anamórfico', 'época', 'paleta', 'escena', 'seedance'],
+      'Los controles de dirección (género, época, cámara, lente, apertura, luz, paleta, ritmo y movimiento) se traducen a frases fijas que van antes de la escena. Pensado para Seedance 2.5.',
+    tags: ['cinema studio', 'cinematográfico', 'director', 'género', 'lente', 'anamórfico', 'época', 'paleta', 'escena', 'seedance'],
     models: ['seedance', 'kling', 'veo', 'wan'],
     types: ['camera-motion', 'storyboard', 'photorealism', 'consistency'],
     template:
@@ -212,26 +185,24 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
       { name: 'references', description: 'Opcional: roles de referencias ("<<<image_1>>> is the detective")', example: 'The detective is the man from image 1.', optional: true },
     ],
     guidance: [
-      'Así funciona en Higgsfield: cada control es un campo aparte y el prompt describe solo la escena; si omites un control, "el director" lo elige. Aquí cada control es una frase fija que va antes de la escena.',
-      'Orden recomendado por Higgsfield: género, cámara, lente, apertura, color y ritmo primero; la escena después.',
-      'Borrador barato primero (Seedance 2.5 a 480p), luego 720p/1080p solo de la toma elegida: es su "Draft Mode".',
-      'Hasta 30 imágenes, 10 videos y 10 audios de referencia en Cinema Studio; en Openfield, nombra cada referencia con su rol.',
+      'Cada control es una frase fija que va antes de la escena; el resto del prompt describe solo la escena.',
+      'Orden recomendado: género, cámara, lente, apertura, color y ritmo primero; la escena después.',
+      'Borrador barato primero (Seedance 2.5 a 480p), luego 720p/1080p solo de la toma elegida.',
+      'Nombra cada referencia con su rol en el prompt.',
     ],
     aspectRatios: ['16:9', '21:9', '9:16'],
     durationSeconds: 8,
-    references: [hf('https://cdn.sanity.io/images/s479xw3z/production/d4654a3b63a38a78a11689b592b36e78b9ea6b1a-1280x714.jpg?w=1280&fm=jpg&q=85', 'Cinema Studio 4.0', 'https://higgsfield.ai/blog/cinema-studio-4-0', '2026-08-12')],
-    sources: [HF.cinema, HF.cinemaBlog, HF.skills],
   },
 
   // ─── Cámara ──────────────────────────────────────────────────
   {
     id: 'of:hf-camera-move-library',
-    name: 'Presets de cámara Higgsfield (65 movimientos) en un prompt',
+    name: '65 movimientos de cámara en un prompt',
     kind: 'video',
     category: 'style',
     description:
-      'Los 65 presets de Camera Controls de Higgsfield convertidos en una frase que cualquier modelo de video sigue. Elige el movimiento de la guía y pégalo en {{move}}. Estructura de su guía de cámara (oct. 2026): velocidad, trayectoria y encuadre final, y excluir los movimientos que compiten.',
-    tags: ['cámara', 'presets', 'higgsfield', 'camera controls', 'dolly', 'zoom', 'orbit', 'crane', 'fpv', 'snorricam', 'bullet time', 'whip pan', 'movimiento'],
+      '65 movimientos de cámara, cada uno como una frase que cualquier modelo de video sigue. Elige el movimiento de la guía y pégalo en {{move}}. Estructura: velocidad, trayectoria y encuadre final, y excluir los movimientos que compiten.',
+    tags: ['cámara', 'presets', 'camera controls', 'dolly', 'zoom', 'orbit', 'crane', 'fpv', 'snorricam', 'bullet time', 'whip pan', 'movimiento'],
     models: CAMERA_MODELS,
     types: ['camera-motion', 'image-to-video'],
     template: CAMERA_TEMPLATE,
@@ -244,42 +215,36 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     ],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 5,
-    references: [hf('https://cdn.sanity.io/images/s479xw3z/production/e09c1e38bac0d2a17406a4e0a2eaef29d7366dcc-3840x2160.jpg?w=1280&fm=jpg&q=85', 'Guía de control de cámara de Higgsfield', 'https://higgsfield.ai/blog/ai-video-camera-control', '2026-10-09')],
-    sources: [HF.cameraControls, HF.cameraBlog, HF.skills],
   },
   {
     id: 'of:hf-bullet-time',
-    name: 'Bullet Time (preset Higgsfield)',
+    name: 'Bullet Time',
     kind: 'video',
     category: 'style',
     description: 'La acción se congela a mitad de movimiento mientras la cámara rodea al sujeto, y luego se reanuda. Para saltos, golpes, splashes de producto y momentos "wow" en redes.',
-    tags: ['bullet time', 'congelado', 'freeze', 'orbit', 'matrix', 'higgsfield', 'acción', 'wow', 'deporte'],
+    tags: ['bullet time', 'congelado', 'freeze', 'orbit', 'matrix', 'acción', 'wow', 'deporte'],
     models: ['kling', 'seedance', 'hailuo', 'veo'],
     types: ['camera-motion', 'ads', 'social'],
     template: CAMERA_TEMPLATE,
-    variables: cameraVars(HF_CAMERA_MOVES['Bullet Time'], 'the subject\'s profile, then action resumes'),
+    variables: cameraVars(CAMERA_MOVES['Bullet Time'], 'the subject\'s profile, then action resumes'),
     guidance: ['Elige un instante con elementos suspendidos (agua, polvo, pelo, confeti): es lo que vende el efecto.', 'Kling 3.0 o Seedance 2.5; genera 2 tomas y elige.'],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 5,
-    references: [hf(motion('855c5272-8f39-48b7-a362-e1337590387f'), 'Preset Bullet Time', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
   {
     id: 'of:hf-snorricam',
-    name: 'Snorricam (preset Higgsfield)',
+    name: 'Snorricam',
     kind: 'video',
     category: 'style',
     description: 'Cámara atada al pecho del actor: la cara queda fija al centro y el mundo se mueve detrás. Transmite tensión, euforia o desorientación; muy usado en videoclips y anuncios de moda.',
-    tags: ['snorricam', 'body cam', 'cámara al pecho', 'higgsfield', 'videoclip', 'tensión', 'moda'],
+    tags: ['snorricam', 'body cam', 'cámara al pecho', 'videoclip', 'tensión', 'moda'],
     models: ['kling', 'seedance', 'wan'],
     types: ['camera-motion', 'social'],
     template: CAMERA_TEMPLATE,
-    variables: cameraVars(HF_CAMERA_MOVES['Snorricam'], 'her face still centered as she stops'),
+    variables: cameraVars(CAMERA_MOVES['Snorricam'], 'her face still centered as she stops'),
     guidance: ['Pide que el sujeto camine o corra: el efecto necesita movimiento del cuerpo.'],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 5,
-    references: [hf(motion('893cb65f-c528-40aa-83d8-c5aeb2bfe59f'), 'Preset Snorricam', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
   {
     id: 'of:hf-robo-arm-product',
@@ -287,12 +252,12 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     kind: 'video',
     category: 'advertising',
     description: 'Movimiento de motion control muy rápido y preciso que frena justo en el encuadre hero del producto, en cámara lenta. El look de los comerciales de bebidas, tecnología y cosmética.',
-    tags: ['robo arm', 'motion control', 'producto', 'comercial', 'hero', 'higgsfield', 'slow motion', 'anuncio', 'packshot'],
+    tags: ['robo arm', 'motion control', 'producto', 'comercial', 'hero', 'slow motion', 'anuncio', 'packshot'],
     models: ['kling', 'seedance', 'veo', 'hailuo'],
     types: ['camera-motion', 'ads', 'product'],
     template: CAMERA_TEMPLATE,
     variables: [
-      ...cameraVars(HF_CAMERA_MOVES['Robo Arm'], 'a centered hero frame of the product, label facing camera, held').map((v) =>
+      ...cameraVars(CAMERA_MOVES['Robo Arm'], 'a centered hero frame of the product, label facing camera, held').map((v) =>
         v.name === 'subject' ? { ...v, example: 'The amber cold-brew bottle from image 1' }
           : v.name === 'action' ? { ...v, example: 'stands still as ice cubes and coffee splash around it' }
           : v.name === 'setting' ? { ...v, example: 'a glossy black studio set with a thin rim light' } : v),
@@ -300,80 +265,72 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Usa el packshot real como start frame para que la etiqueta no cambie.', 'Describe que el producto queda quieto: solo se mueve la cámara.'],
     aspectRatios: ['9:16', '16:9', '1:1'],
     durationSeconds: 5,
-    references: [hf(motion('6fef255d-cdd6-4463-b025-a42646866c1c'), 'Preset Robo Arm', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
   {
     id: 'of:hf-dolly-zoom',
-    name: 'Dolly Zoom / vértigo (preset Higgsfield)',
+    name: 'Dolly Zoom / vértigo',
     kind: 'video',
     category: 'style',
     description: 'El sujeto mantiene su tamaño mientras el fondo se estira o se comprime: el efecto Vértigo para revelaciones, miedo o un "momento de comprensión".',
-    tags: ['dolly zoom', 'vertigo', 'vértigo', 'zolly', 'revelación', 'higgsfield', 'cine', 'tensión'],
+    tags: ['dolly zoom', 'vertigo', 'vértigo', 'zolly', 'revelación', 'cine', 'tensión'],
     models: ['kling', 'seedance', 'veo'],
     types: ['camera-motion'],
     template: CAMERA_TEMPLATE,
-    variables: cameraVars(HF_CAMERA_MOVES['Dolly Zoom In'], 'his face the same size but the corridor stretched far behind him'),
+    variables: cameraVars(CAMERA_MOVES['Dolly Zoom In'], 'his face the same size but the corridor stretched far behind him'),
     guidance: ['Los modelos baratos fallan a menudo este efecto: Kling 3.0 o Seedance 2.5 y 2 tomas.', 'Un pasillo o calle con líneas de fuga hace el efecto más evidente.'],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 5,
-    references: [hf(motion('114245a3-93fb-434a-9299-44ca9e4656a3'), 'Preset Dolly Zoom In', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
   {
     id: 'of:hf-crash-zoom',
-    name: 'Crash Zoom (preset Higgsfield)',
+    name: 'Crash Zoom',
     kind: 'video',
     category: 'social',
     description: 'Zoom brusco a la cara en menos de medio segundo con motion blur y luego quieto. Un hook de reels y un golpe cómico o dramático.',
-    tags: ['crash zoom', 'zoom brusco', 'hook', 'reels', 'comedia', 'higgsfield', 'impacto'],
+    tags: ['crash zoom', 'zoom brusco', 'hook', 'reels', 'comedia', 'impacto'],
     models: ['kling', 'wan', 'seedance', 'hailuo'],
     types: ['camera-motion', 'social'],
     template: CAMERA_TEMPLATE,
-    variables: cameraVars(HF_CAMERA_MOVES['Crash Zoom In'], 'an extreme close-up of his shocked eyes, held'),
+    variables: cameraVars(CAMERA_MOVES['Crash Zoom In'], 'an extreme close-up of his shocked eyes, held'),
     guidance: ['Ideal en los primeros 2 s de un reel; combínalo con una reacción exagerada.'],
     aspectRatios: ['9:16'],
     durationSeconds: 4,
-    references: [hf(motion('1cc27a2b-3b89-44d4-a7f9-d583454a8960'), 'Preset Crash Zoom In', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
   {
     id: 'of:hf-fpv-drone',
-    name: 'FPV Drone (preset Higgsfield)',
+    name: 'FPV Drone',
     kind: 'video',
     category: 'style',
     description: 'Vuelo en primera persona rápido y fluido que se mete por espacios estrechos. Para recorridos de locales, inmobiliaria, eventos y aperturas espectaculares.',
-    tags: ['fpv', 'drone', 'dron', 'recorrido', 'inmobiliaria', 'evento', 'higgsfield', 'vuelo'],
+    tags: ['fpv', 'drone', 'dron', 'recorrido', 'inmobiliaria', 'evento', 'vuelo'],
     models: ['kling', 'seedance', 'veo', 'hailuo'],
     types: ['camera-motion', 'real-estate', 'ads'],
     template: CAMERA_TEMPLATE,
-    variables: cameraVars(HF_CAMERA_MOVES['FPV Drone'], 'the bar counter where the bartender raises a glass'),
+    variables: cameraVars(CAMERA_MOVES['FPV Drone'], 'the bar counter where the bartender raises a glass'),
     guidance: ['Describe la ruta (entra por la puerta, cruza el salón, baja la escalera) para que el vuelo tenga sentido.'],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 5,
-    references: [hf(motion('244dc358-abee-426c-8966-b735978421b3'), 'Preset FPV Drone', CAMERA_PAGE)],
-    sources: [HF.cameraControls],
   },
 
-  // ─── Soul (imagen) ───────────────────────────────────────────
+  // ─── Estilos de foto ─────────────────────────────────────────
   {
     id: 'of:hf-soul-styles',
-    name: 'Estilos Soul (fotografía de moda/UGC, equivalente Higgsfield)',
+    name: 'Estilos de foto real para moda y UGC: flash, digicam, Y2K',
     kind: 'image',
     category: 'style',
     description:
-      'El "look" de Higgsfield Soul (fotos que parecen tomadas con cámara/teléfono real) como diccionario de estilos que se añade al prompt. Con Seedream 5 Lite o Nano Banana 2.1 a ~$0.02–0.045 por imagen.',
-    tags: ['soul', 'higgsfield', 'estilo', 'flash', 'digicam', 'y2k', 'selfie', 'ugc', 'moda', 'editorial', 'instagram', 'film'],
+      'Fotos que parecen tomadas con una cámara o un teléfono real, como diccionario de estilos que se añade al prompt. Con Seedream 5 Lite o Nano Banana 2.1 a ~$0.02–0.045 por imagen.',
+    tags: ['soul', 'estilo', 'flash', 'digicam', 'y2k', 'selfie', 'ugc', 'moda', 'editorial', 'instagram', 'film'],
     models: ['seedream', 'nano-banana', 'gpt-image', 'flux'],
     types: ['style-reference', 'photorealism', 'ugc', 'fashion'],
-    template: '{{subject}} {{action}} in {{setting}}, wearing {{outfit}}. Style: {{soul_style}}. {{palette}}',
+    template: '{{subject}} {{action}} in {{setting}}, wearing {{outfit}}. Style: {{photo_style}}. {{palette}}',
     variables: [
       { name: 'subject', description: 'Sujeto (o "the woman from image 1")', example: 'A 25-year-old woman with a messy bun and silver rings' },
       { name: 'action', description: 'Acción/pose', example: 'laughing mid-sentence with a drink in hand' },
       { name: 'setting', description: 'Lugar', example: 'a crowded rooftop party at night' },
       { name: 'outfit', description: 'Vestuario', example: 'a black slip dress and a vintage leather jacket' },
-      { name: 'soul_style', description: 'Frase de estilo (ver diccionario en la guía)', example: 'a 2000s compact digital camera with harsh on-camera flash, slight noise, blown highlights and an orange date stamp in the corner' },
-      { name: 'palette', description: 'Opcional: paleta (equivalente a Soul HEX)', example: 'Color grade: candy pink and soft cream.', optional: true },
+      { name: 'photo_style', description: 'Frase de estilo (ver diccionario en la guía)', example: 'a 2000s compact digital camera with harsh on-camera flash, slight noise, blown highlights and an orange date stamp in the corner' },
+      { name: 'palette', description: 'Opcional: paleta', example: 'Color grade: candy pink and soft cream.', optional: true },
     ],
     guidance: [
       '0.5 Selfie: ultra-wide 0.5x front-camera selfie at arm\'s length, stretched near limbs, phone HDR.',
@@ -386,21 +343,20 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
       'Theatrical Light: single hard spotlight, dramatic shadows, stage-like black background.',
       'Old Smartphone: early smartphone photo, soft focus, muted colors, JPEG artifacts.',
       'Frutiger Aero: glossy mid-2000s aqua aesthetic, bubbles, sky blue and grass green.',
-      'Así funciona Soul: preset (style_id) + fuerza del estilo + realce automático del prompt + personaje (Soul ID). Para replicar el realce, describe cámara y luz concretas en vez de adjetivos.',
+      'Describe cámara y luz concretas en vez de adjetivos: es lo que hace que la foto parezca real.',
     ],
     aspectRatios: ['4:5', '9:16', '3:4'],
-    sources: [HF.soul, HF.skills],
   },
 
   // ─── Marketing / Ads ─────────────────────────────────────────
   {
     id: 'of:hf-ugc-marketing-video',
-    name: 'Video UGC de marketing por modo (equivalente Marketing Studio)',
+    name: 'Video UGC de marketing por modo',
     kind: 'video',
     category: 'ugc',
     description:
-      'Reproduce los modos de video de Marketing Studio (UGC, how-to, unboxing, product showcase, review, TV spot, try-on): avatar + producto + hook + escenario + beats cronometrados + CTA. Pipeline barato: frame inicial con Nano Banana 2 → Kling 3.0 / Seedance 2.5 con audio.',
-    tags: ['ugc', 'marketing studio', 'higgsfield', 'hook', 'cta', 'avatar', 'unboxing', 'review', 'how to', 'tv spot', 'try on', 'anuncio'],
+      'Siete modos de video de marketing (UGC, how-to, unboxing, product showcase, review, TV spot, try-on): avatar + producto + hook + escenario + beats cronometrados + CTA. Pipeline barato: frame inicial con Nano Banana 2 → Kling 3.0 / Seedance 2.5 con audio.',
+    tags: ['ugc', 'marketing studio', 'hook', 'cta', 'avatar', 'unboxing', 'review', 'how to', 'tv spot', 'try on', 'anuncio'],
     models: ['kling', 'seedance', 'veo', 'sora'],
     types: ['ugc', 'ads', 'dialogue', 'image-to-video'],
     template:
@@ -420,24 +376,22 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
       { name: 'cta', description: 'CTA', example: 'Link\'s in my bio.' },
     ],
     guidance: [
-      'Orden de referencias como en Higgsfield: producto primero (image 1), persona después (image 2).',
+      'Orden de referencias: producto primero (image 1), persona después (image 2).',
       'Habla a ~2,5 palabras por segundo: un spot de 13 s soporta ~30 palabras.',
       'Hook y escenario no aplican a "product showcase" ni "TV spot": ahí la cámara y el producto mandan.',
-      'Click-to-Ad en Higgsfield: toma imágenes, nombre, beneficios y precio de la URL del producto. En Openfield, el agente puede leer la página y llenar estas variables.',
+      'Desde la URL del producto: el agente puede leer la página (imágenes, nombre, beneficios y precio) y llenar estas variables.',
     ],
     aspectRatios: ['9:16'],
     durationSeconds: 13,
-    references: [hf('https://cdn.sanity.io/images/s479xw3z/production/5423b472152f296023d9cbc18343c7cccbe5ea77-5504x3072.webp?w=1280&fm=jpg&q=85', 'Higgsfield MCP para marketers', 'https://higgsfield.ai/creator-hub/help-center/integrations/how-do-i-connect-higgsfield-to-ai-agent')],
-    sources: [HF.marketing, HF.skills],
   },
   {
     id: 'of:hf-product-photoshoot',
-    name: 'Product Photoshoot por modo (equivalente Higgsfield)',
+    name: 'Sesión de fotos de producto por modo',
     kind: 'image',
     category: 'product',
     description:
-      'Los 10 modos de Product Photoshoot de Higgsfield (sobre GPT Image 2): packshot, escena lifestyle, close-up con persona, pin de moodboard, hero banner, carrusel, pack de creatividades, try-on, conceptual y restyle. Pregunta 4 cosas: cantidad, mood, canal y colores de marca.',
-    tags: ['product photoshoot', 'higgsfield', 'producto', 'packshot', 'lifestyle', 'banner', 'carrusel', 'moodboard', 'try on', 'ecommerce'],
+      'Diez modos de foto de producto: packshot, escena lifestyle, close-up con persona, pin de moodboard, hero banner, carrusel, pack de creatividades, try-on, conceptual y restyle. Pregunta 4 cosas: cantidad, mood, canal y colores de marca.',
+    tags: ['product photoshoot', 'producto', 'packshot', 'lifestyle', 'banner', 'carrusel', 'moodboard', 'try on', 'ecommerce'],
     models: ['gpt-image', 'nano-banana', 'seedream', 'flux'],
     types: ['product', 'ads', 'consistency'],
     template:
@@ -462,19 +416,18 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
       'virtual_model_tryout: the product worn or held by a model (image 2).',
       'conceptual_product: a surreal or symbolic scene that tells the product\'s idea.',
       'restyle: same product and composition in a new art direction.',
-      'Regla de Higgsfield: el agente no escribe el prompt libre; arma el prompt desde el modo y las 4 respuestas. Replícalo llenando estas variables.',
+      'El agente no escribe el prompt libre: lo arma desde el modo y las 4 respuestas, llenando estas variables.',
     ],
     aspectRatios: ['1:1', '4:5', '2:3', '16:9'],
-    sources: [HF.skills, HF.marketing],
   },
   {
     id: 'of:hf-ads-studio-concepts',
-    name: 'Ads Studio: brief → conceptos → piezas (equivalente Higgsfield)',
+    name: 'Anuncios: brief → conceptos → piezas',
     kind: 'image',
     category: 'advertising',
     description:
-      'Reproduce Ads Studio (sep. 2026): primero un LLM escribe 1–8 conceptos de anuncio desde el brief o la web de la marca, después se renderiza cada concepto. Esta plantilla es el prompt de render de UN concepto. Higgsfield usa GPT Image 2.5 (~$0.084/imagen).',
-    tags: ['ads studio', 'higgsfield', 'conceptos', 'anuncio', 'brief', 'creatividades', 'dtc', 'performance', 'variantes'],
+      'Primero un LLM escribe 1–8 conceptos de anuncio desde el brief o la web de la marca, después se renderiza cada concepto. Esta plantilla es el prompt de render de UN concepto.',
+    tags: ['ads studio', 'conceptos', 'anuncio', 'brief', 'creatividades', 'dtc', 'performance', 'variantes'],
     models: ['gpt-image', 'nano-banana', 'seedream', 'ideogram'],
     types: ['ads', 'typography', 'product'],
     template:
@@ -497,20 +450,19 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     guidance: [
       'Paso 1 (concepto): pide a un LLM N conceptos en JSON con concept, visual, headline, layout; varía ángulo y formato entre ellos.',
       'Paso 2 (render): una generación por concepto con esta plantilla. Paso 3: el usuario elige y se escalan los ganadores.',
-      'Formatos DTC de Higgsfield: headline, bullet points, us-vs-them. El brand kit (logo, colores, tipografía, tono) se inyecta en cada concepto.',
+      'Formatos DTC: headline, bullet points, us-vs-them. El brand kit (logo, colores, tipografía, tono) se inyecta en cada concepto.',
     ],
     aspectRatios: ['4:5', '1:1', '9:16'],
-    sources: [HF.ads, HF.skills],
   },
 
   // ─── Storyboard / edición ────────────────────────────────────
   {
     id: 'of:hf-popcorn-storyboard',
-    name: 'Popcorn: storyboard de hasta 8 frames consistentes',
+    name: 'Storyboard de hasta 8 frames consistentes',
     kind: 'image',
     category: 'storyboard',
-    description: 'Reproduce Popcorn de Higgsfield: prompt en 5 partes (sujeto, escenario, estilo, acción, atmósfera) con el estilo primero, hasta 4 referencias numeradas y hasta 8 frames que después se animan.',
-    tags: ['popcorn', 'higgsfield', 'storyboard', 'frames', 'secuencia', 'consistencia', 'referencias'],
+    description: 'Prompt en 5 partes (sujeto, escenario, estilo, acción, atmósfera) con el estilo primero, hasta 4 referencias numeradas y hasta 8 frames que después se animan.',
+    tags: ['popcorn', 'storyboard', 'frames', 'secuencia', 'consistencia', 'referencias'],
     models: ['nano-banana', 'seedream', 'gpt-image'],
     types: ['storyboard', 'consistency', 'multi-shot'],
     template:
@@ -527,15 +479,14 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: ['Barato: una sola llamada a Nano Banana 2.1 con grilla de N viñetas y luego recortar, o N llamadas con las mismas referencias.', 'Cada frame aprobado es el start frame de su clip (ver of:video-first-last-frame).'],
     aspectRatios: ['16:9', '3:2'],
-    sources: [HF.skills],
   },
   {
     id: 'of:hf-video-explainer-block',
-    name: 'Bloque de video explicativo ilustrado (equivalente Explainer)',
+    name: 'Bloque de video explicativo ilustrado',
     kind: 'video',
     category: 'style',
-    description: 'Formato de bloques del Video Explainer de Higgsfield: el mismo STYLE y la misma imagen clave de estilo en todos los clips, una acción por escena, audio ambiente sin voz (la narración va aparte) y negativos.',
-    tags: ['explainer', 'explicativo', 'ilustrado', 'animación', 'higgsfield', 'tutorial', 'faceless', 'educativo'],
+    description: 'Formato de bloques: el mismo STYLE y la misma imagen clave de estilo en todos los clips, una acción por escena, audio ambiente sin voz (la narración va aparte) y negativos.',
+    tags: ['explainer', 'explicativo', 'ilustrado', 'animación', 'tutorial', 'faceless', 'educativo'],
     models: ['kling', 'seedance', 'veo', 'wan'],
     types: ['image-to-video', 'consistency', 'audio'],
     template:
@@ -550,16 +501,15 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     guidance: ['Narración aparte (voz TTS): 20–24 palabras por bloque de 10 s.', 'Adjunta la misma imagen de estilo a todos los clips para que el look no cambie.'],
     aspectRatios: ['16:9', '9:16'],
     durationSeconds: 10,
-    sources: [HF.skills],
   },
   {
     id: 'of:hf-katana-reference-edit',
-    name: 'Katana: re-edición desde un video de referencia',
+    name: 'Re-edición desde un video de referencia',
     kind: 'video',
     category: 'editing',
     description:
-      'Reproduce Katana (skill de Higgsfield para Claude, 8 oct. 2026): toma un edit de referencia (ritmo, planos, audio), coloca tus personajes/productos (hasta 5 fotos) en cada plano, regenera los planos y arma un MP4 con la misma duración. En Openfield: detección de planos + reference-to-video por plano (Seedance 2.5) + Timeline.',
-    tags: ['katana', 'higgsfield', 'referencia', 'edit', 'remix', 'motion transfer', 'style transfer', 'aura farming', 'clipping', 'tendencia'],
+      'Toma un edit de referencia (ritmo, planos, audio), coloca tus personajes/productos (hasta 5 fotos) en cada plano, regenera los planos y arma un MP4 con la misma duración. En Openfield: detección de planos + reference-to-video por plano (Seedance 2.5) + Timeline.',
+    tags: ['katana', 'referencia', 'edit', 'remix', 'motion transfer', 'style transfer', 'aura farming', 'clipping', 'tendencia'],
     models: ['seedance', 'kling', 'wan'],
     types: ['editing', 'consistency', 'multi-shot'],
     template:
@@ -574,12 +524,10 @@ export const HIGGSFIELD_PROMPTS: BuiltinPrompt[] = [
     ],
     guidance: [
       'Pipeline: 1) dividir la referencia en planos (cortes) en el Timeline; 2) un clip por plano con la referencia como video 1 y tus fotos como images; 3) concatenar en el Timeline con el audio original.',
-      'Si algo sale mal, regenera solo ese plano, como hace Katana con los follow-ups.',
+      'Si algo sale mal, regenera solo ese plano.',
       'Usa ediciones de referencia propias o con permiso; no copies piezas protegidas de otros creadores.',
     ],
     aspectRatios: ['9:16', '16:9'],
     durationSeconds: 5,
-    references: [hf('https://cdn.sanity.io/images/s479xw3z/production/425689932af3e67815f4bd66355bc2b38744827e-2720x1530.png?w=1280&fm=jpg&q=85', 'Katana de Higgsfield', 'https://higgsfield.ai/blog/higgsfield-katana', '2026-10-08')],
-    sources: [HF.katana, HF.changelog],
   },
 ]

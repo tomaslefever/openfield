@@ -69,15 +69,32 @@ export function voiceSkillNotice(): string | null {
   return `A Seed Audio voice keeps its timbre only through a voice master used as the audio reference of every line: read get_skill("${id}") and follow it (voice file, master, lines by reference, and a delivery tag on every generation for its intention and acting).`
 }
 
+/** Tall formats where a wide scene comes back rotated, squeezed or stacked */
+const VERTICAL_ASPECTS = new Set(['9:16', '1:2'])
+
+/** Vertical stills have a framing method of their own, on top of the skill of the model or piece */
+function verticalNotice(kind?: 'image' | 'video', aspect?: string): string | null {
+  const id: SkillId = 'vertical-framing'
+  if (kind !== 'image' || !aspect || !VERTICAL_ASPECTS.has(aspect.trim())) return null
+  if (within(readAt, id) || within(warnedAt, id)) return null
+  warnedAt.set(id, Date.now())
+  return `A ${aspect} still needs its own framing: read get_skill("${id}") and write the frame as a slice with its four edges, not as a wide scene made to fit.`
+}
+
 /** What the agent still has to read before generating, or null when it can go ahead */
-export function skillNotice(prompt: string, model?: string, kind?: 'image' | 'video'): string | null {
+export function skillNotice(prompt: string, model?: string, kind?: 'image' | 'video', aspect?: string): string | null {
+  const notices = [pieceNotice(prompt, model, kind), verticalNotice(kind, aspect)].filter(Boolean)
+  return notices.length ? notices.join(' ') : null
+}
+
+function pieceNotice(prompt: string, model?: string, kind?: 'image' | 'video'): string | null {
   const forModel = skillForModel(model)
   if (forModel && !within(readAt, forModel) && !within(warnedAt, forModel)) {
     warnedAt.set(forModel, Date.now())
     return `The model "${model}" has its own prompt skill: read get_skill("${forModel}") and rewrite the prompt with its method.`
   }
   // Any skill read recently means the agent already chose a method for this piece
-  if ([...readAt.keys()].some((id) => id !== 'consistent-voices' && within(readAt, id))) return null
+  if ([...readAt.keys()].some((id) => id !== 'vertical-framing' && id !== 'consistent-voices' && within(readAt, id))) return null
   const pieces = skillsForPiece(prompt).filter((id) => id !== forModel).slice(0, 2)
   // A still that is no other kind of piece is directed with the general image skill
   if (!pieces.length && kind === 'image') pieces.push('image-director')

@@ -47,6 +47,9 @@ export interface PromptReferenceInfo {
   sourceUrl?: string
   license?: string
   date?: string
+  /** Pixel size of a bundled image, so the gallery lays it out before it loads */
+  width?: number
+  height?: number
 }
 
 export interface LibraryPrompt {
@@ -68,6 +71,8 @@ export interface LibraryPrompt {
   references: PromptReferenceInfo[]
   sources: PromptSourceLink[]
   review: { status: ReviewStatus; note: string; updatedAt?: number }
+  /** Built-ins: the day the template joined the library (YYYY-MM-DD) */
+  addedAt?: string
   createdAt?: number
   updatedAt?: number
 }
@@ -119,6 +124,30 @@ function builtinRefDir(): string | null {
   return refDir
 }
 
+const jpegSizes = new Map<string, { width: number; height: number } | null>()
+/** Width and height from the JPEG's frame header (bundled references are all JPEG); null for anything else */
+function jpegSize(filePath: string): { width: number; height: number } | null {
+  const cached = jpegSizes.get(filePath)
+  if (cached !== undefined) return cached
+  let size: { width: number; height: number } | null = null
+  try {
+    const buf = fs.readFileSync(filePath)
+    let i = 2
+    while (buf[0] === 0xff && buf[1] === 0xd8 && i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue }
+      const marker = buf[i + 1]
+      // SOF0–SOF15 carry the frame size; C4, C8 and CC are tables, not frames
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        size = { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) }
+        break
+      }
+      i += 2 + buf.readUInt16BE(i + 2)
+    }
+  } catch {}
+  jpegSizes.set(filePath, size)
+  return size
+}
+
 /** Bundled reference files only: the library never depends on images hosted elsewhere */
 function builtinReferences(p: BuiltinPrompt): PromptReferenceInfo[] {
   const dir = builtinRefDir()
@@ -136,6 +165,7 @@ function builtinReferences(p: BuiltinPrompt): PromptReferenceInfo[] {
       sourceUrl: r.sourceUrl,
       license: r.license,
       date: r.date,
+      ...(jpegSize(filePath) || {}),
     })
   }
   return out
@@ -195,6 +225,7 @@ function fromBuiltin(p: BuiltinPrompt, reviews: Reviews): LibraryPrompt {
     references,
     sources: [...(p.sources || []), ...externalExamples(p)],
     review: reviews.get(p.id) || PENDING,
+    addedAt: p.addedAt,
   }
 }
 

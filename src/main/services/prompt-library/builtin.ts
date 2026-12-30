@@ -469,22 +469,27 @@ const CORE_PROMPTS: BuiltinPrompt[] = [
  * without an image: adding the file is enough.
  */
 function withGeneratedReference(p: BuiltinPrompt): BuiltinPrompt {
+  const addedAt = p.addedAt || (p.id.startsWith('of:guide-') ? '2026-12-28' : '2026-10-19')
   return {
     ...p,
+    addedAt,
     references: [
       {
         file: `gen-${p.id.replace(/^of:/, '')}.jpg`,
         caption: 'Referencia generada por Openfield a partir de esta plantilla (Nano Banana 2.1, 1K)',
         credit: 'Openfield',
         license: 'Openfield',
-        date: p.id.startsWith('of:guide-') ? '2026-12-28' : '2026-10-19',
+        date: addedAt,
       },
       ...(p.references || []),
     ],
   }
 }
 
-export const BUILTIN_PROMPTS: BuiltinPrompt[] = [...RESEARCH_PROMPTS, ...CORE_PROMPTS].map(withGeneratedReference)
+/** Newest first, by the day each template was added; inside one day they keep the order they are written in */
+export const BUILTIN_PROMPTS: BuiltinPrompt[] = [...RESEARCH_PROMPTS, ...CORE_PROMPTS]
+  .map(withGeneratedReference)
+  .sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''))
 
 const BY_ID = new Map(BUILTIN_PROMPTS.map((p) => [p.id, p]))
 

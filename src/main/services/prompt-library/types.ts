@@ -129,6 +129,11 @@ export interface BuiltinPrompt {
   references?: BuiltinReference[]
   /** Guides and collections the template was distilled from */
   sources?: PromptSourceLink[]
+  /**
+   * Day the template joined the library (YYYY-MM-DD). The library lists the newest first, so a new
+   * batch only needs its date. Left out, it is the date of the batch it shipped in (see builtin.ts).
+   */
+  addedAt?: string
 }
 
 /** Variables most templates share */
