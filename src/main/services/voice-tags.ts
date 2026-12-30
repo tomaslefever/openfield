@@ -20,7 +20,7 @@ export const SEED_AUDIO_LINE_TAG_SYNTAX =
 
 /** Seed Audio 1.5 with the whole prompt in the caller's hands (seed_audio_generate) */
 export const SEED_AUDIO_MARKUP =
-  'Prompt markup (not [laughs]-style tags): spoken words in quotes; emotion in parentheses after the speaker — Narrator (weary, almost whispering): "…"; vocal sounds in angle brackets where they happen (<a soft sigh>, <a soft chuckle>, <a gasp of surprise>); optional labels [Speakers], [Timeline], [Background], [Music], [Sound Effect], [Pause], [Ending]; [0.5s:6s] before a line times it. Say that only the quoted lines are read. A test on APIMart performed the markup instead of reading it aloud.'
+  'Prompt markup: spoken words in quotes; a voice line is the voice description, then the delivery tag in square brackets right before the quote — [weary, almost whispering] "…" — with no speaker name, no mention of the reference audio and no recording frame; vocal sounds in angle brackets where they happen (<a soft sigh>, <a soft chuckle>, <a gasp of surprise>). A prompt that builds a whole scene can use the labels [Speakers], [Timeline], [Background], [Music], [Sound Effect], [Pause], [Ending], and [0.5s:6s] before a line to time it. The bracket tag before the quote has not been run live (the provider guide shows the emotion in parentheses after a speaker name): transcribe the first take and check the tag was not spoken.'
 
 /** How a cloned voice takes expression tags, or null when its engine documents none */
 export function clonedVoiceTagSyntax(engine: string): string | null {

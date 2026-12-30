@@ -66,7 +66,7 @@ export function voiceSkillNotice(): string | null {
   const id: SkillId = 'consistent-voices'
   if (within(readAt, id) || within(warnedAt, id)) return null
   warnedAt.set(id, Date.now())
-  return `A Seed Audio voice keeps its timbre only through a voice master used as the audio reference of every line: read get_skill("${id}") and follow it (voice file, master, lines by reference, expression markup).`
+  return `A Seed Audio voice keeps its timbre only through a voice master used as the audio reference of every line: read get_skill("${id}") and follow it (voice file, master, lines by reference, and a delivery tag on every generation for its intention and acting).`
 }
 
 /** What the agent still has to read before generating, or null when it can go ahead */

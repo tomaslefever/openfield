@@ -253,7 +253,7 @@ const OPENFIELD_NOTES: Record<SkillId, string> = {
     '## Openfield notes (read first)',
     '',
     '- This skill is written for Openfield. Tools: provider_balances, seed_audio_generate (text_to_audio; reference_audio_asset_ids, output_format, sample_rate, estimate_only), wait_for_tasks, get_asset, audio_transcribe, update_assets (tags), timeline_add_clips / timeline_autoducking, and for other engines voice_design / voice_design_save / voice_generate and cloned_voice_*.',
-    '- Run live on 2026-12-29: text_to_audio on APIMart, with and without a reference audio, MP3 and WAV at 48 kHz, and the markup of Step 4. KIE, fal and BytePlus routes and several speakers in one generation have not been run: check the first result.',
+    '- Run live on 2026-12-29: text_to_audio on APIMart, with and without a reference audio, MP3 and WAV at 48 kHz, with the longer prompt form (reference named "Audio 1", emotion in parentheses after a speaker name). The short form the skill now asks for (description, [bracket tag], quote), the KIE, fal and BytePlus routes and several speakers in one generation have not been run: check the first result.',
     '- audio_transcribe runs on the user\'s fal.ai key. When fal has no balance, say so and check the words another way (a local speech-to-text, or the user\'s ear) instead of skipping the check.',
     '- Seed Audio lines are marked as voices for the Timeline, so timeline_autoducking ducks the music under them.',
     '- When a production panel is connected (Kanvid MCP), keep the voice table in the production\'s documents and register approved masters and lines there.',

@@ -6,10 +6,11 @@
  *   elevenlabs    Eleven v3 / v4 / v4 Turbo: [tag], free-form, before or after the words
  *                 (elevenlabs.io/docs/best-practices/prompting). No SSML <break> on v3 / v4.
  *   seedtts3      Seed TTS 3.0 on BytePlus: [tag], a closed list of 82 (docs read 2026-11-29).
- *   seedaudio     Seed Audio 1.5: no [laughs]-style tags. Emotion in parentheses after the speaker,
- *                 vocal sounds in <angle brackets>, [labels] and [start:end] timing around quoted
- *                 lines (Volcengine prompt guide; kie.ai and APIMart show the same shapes). A test
- *                 line on APIMart did not read the markup aloud.
+ *   seedaudio     Seed Audio 1.5: the delivery tag in [square brackets] right before the quoted
+ *                 words and no speaker name (the user's rule, 2026-12-29, not run live; the
+ *                 Volcengine prompt guide, kie.ai and APIMart show the emotion in parentheses after
+ *                 a speaker name, and that form was the one tested). Vocal sounds in <angle
+ *                 brackets>; [labels] and [start:end] timing only in whole-scene prompts.
  *   seedaudio-line  The same model behind a cloned voice (APIMart): the app wraps the text in
  *                 quotes, so only the in-line vocal sounds apply; delivery goes in "Estilo".
  *   orpheus       Orpheus TTS on fal: eight <tags>.
@@ -69,13 +70,13 @@ const DIALECTS: Record<VoiceTagDialect['id'], VoiceTagDialect> = {
   seedaudio: {
     id: 'seedaudio',
     groups: [
-      { group: 'Emoción, tras el nombre de quien habla', tags: ['(gentle)', '(steady)', '(tense)', '(weary)', '(mocking)', '(breathless)', '(surprised, hesitant)'] },
+      { group: 'Intención, antes de las comillas', tags: ['[gentle]', '[steady]', '[tense]', '[weary]', '[mocking]', '[breathless]', '[surprised, hesitant]'] },
       { group: 'Sonidos de la voz', tags: SEED_AUDIO_SOUNDS },
       { group: 'Partes del prompt', tags: ['[Speakers]', '[Timeline]', '[Background]', '[Music]', '[Sound Effect]', '[Pause]', '[Ending]'] },
       { group: 'Tiempo de una línea', tags: ['[0.5s:6s]'] },
     ],
-    hint: 'Seed Audio no usa tags como [laughs]. Lo que se dice va entre comillas; la emoción, entre paréntesis después de quien habla; los sonidos de la voz, entre < > donde ocurren. Los rótulos entre corchetes ordenan el prompt y [0.5s:6s] fija cuándo se dice una línea. Van en inglés.',
-    example: 'Narradora (weary): "Llevamos tres días caminando. <a soft sigh> Y todavía no vemos el mar."',
+    hint: 'Lo que se dice va entre comillas. La intención va entre corchetes justo antes de las comillas, sin nombre de personaje; los sonidos de la voz, entre < > donde ocurren. Los rótulos y [0.5s:6s] solo sirven en un prompt que arma una escena completa. Van en inglés.',
+    example: '[weary] "Llevamos tres días caminando. <a soft sigh> Y todavía no vemos el mar."',
   },
   'seedaudio-line': {
     id: 'seedaudio-line',
