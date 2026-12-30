@@ -28,8 +28,8 @@ function libraryNotice(prompt: string, kind: PromptKind, model?: string): string
 }
 
 /** Skill of the model or piece, plus the library: everything pending goes in a single refusal */
-export function requireCreationGuidance(prompt: string, kind: PromptKind, model?: string) {
-  refuse([skillNotice(prompt, model, kind), libraryNotice(prompt, kind, model)])
+export function requireCreationGuidance(prompt: string, kind: PromptKind, model?: string, aspect?: string) {
+  refuse([skillNotice(prompt, model, kind, aspect), libraryNotice(prompt, kind, model)])
 }
 
 /** Only the skill check, for tools that reuse a scene or an earlier generation */

@@ -651,7 +651,7 @@ export function getGenerationTools(): McpTool[] {
       handler: async (args) => {
         const type = str(args.type, 'image')
         if (type === 'video') requireVideoModelConfirmation(args, str(args.model), 'this video')
-        requireCreationGuidance(str(args.prompt), type === 'video' ? 'video' : 'image', str(args.model))
+        requireCreationGuidance(str(args.prompt), type === 'video' ? 'video' : 'image', str(args.model), optStr(args.aspect_ratio))
         const count = Math.floor(num(args.count, 1))
         if (count > 4) throw new ToolInputError('count must be between 1 and 4')
         const provider = routeModelToProvider(str(args.model), optStr(args.provider))
