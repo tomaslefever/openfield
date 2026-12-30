@@ -14,7 +14,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-0.1.26-blue.svg)](https://github.com/tomaslefever/openfield/releases)
+[![Version](https://img.shields.io/badge/version-0.1.27-blue.svg)](https://github.com/tomaslefever/openfield/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/tomaslefever/openfield/releases)
 [![Electron](https://img.shields.io/badge/electron-v39-47848F.svg)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/react-v19-61DAFB.svg)](https://react.dev/)
@@ -42,7 +42,8 @@
 - **Aspect Ratio Matrix**: Instant switching between 1:1, 16:9, 9:16, 4:3, 21:9, and custom dimensions.
 
 ### 🎙️ Voice Generation Studio
-- **ElevenLabs Integration**: Deep integration with ElevenLabs voice synthesis, custom voice clones, and voice design.
+- **One voice selector**: provider, model and voice in one place, with ElevenLabs voices, preset voices and your cloned voices side by side.
+- **Cloned voices**: clone a voice from a few seconds of audio (library, file, microphone or system audio) on fal.ai, Replicate, ElevenLabs, BytePlus or APIMart, then pick it in Generate like any other voice.
 - **Multi-Language & Accent Selector**: Filter through dozens of languages and regional accents.
 - **Built-in Microphone Recording**: Record custom scratch tracks or voice prompts with live waveform visualization.
 - **Audio Waveform Trimmer**: Non-destructive audio trimming, playback controls, and export directly within the desktop app.
@@ -69,7 +70,7 @@
   claude mcp add --transport http openfield http://127.0.0.1:19877/mcp
   ```
 
-- 13 skills served by `get_skill` (storyboard, film production, short drama, UGC, avatars, motion design, animated shorts, talking-video editing, single images, and prompt writers for Seedance and HappyWan). `generate` asks the agent to read the skill of the model or piece before the first call.
+- 14 skills served by `get_skill` (storyboard, film production, short drama, UGC, avatars, motion design, animated shorts, talking-video editing, single images, consistent voices, and prompt writers for Seedance and HappyWan). `generate` asks the agent to read the skill of the model or piece before the first call.
 - A prompt library with 100 ready templates, each with a cover image: `search_prompt_library` and `get_library_prompt`.
 
 #### Timeline tools (MCP)
