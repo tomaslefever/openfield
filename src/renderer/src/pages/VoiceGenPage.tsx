@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { VoiceGenView } from '../components/voice/VoiceGenView'
-import { VoiceDesignPanel } from '../components/voice/VoiceDesignPanel'
-import { VoiceClonePanel } from '../components/voice/VoiceClonePanel'
+import { VoiceClonedLibrary } from '../components/voice/VoiceClonedLibrary'
+import { errMsg, type UseClonedVoiceRequest } from '../components/voice/voice-clone'
 import { TranscribePanel } from '../components/voice/TranscribePanel'
 import { usePagedAssets } from '../hooks/usePagedAssets'
 import { getAudioKind } from '../lib/audio'
@@ -9,9 +9,16 @@ import { getAudioKind } from '../lib/audio'
 export function VoiceGenPage() {
   const [audioStatus, setAudioStatus] = useState<{ status: string; message: string; pct: number } | null>(null)
   const [audioError, setAudioError] = useState('')
-  const [tab, setTab] = useState<'generate' | 'clone' | 'design' | 'transcribe'>('generate')
+  const [tab, setTab] = useState<'generate' | 'clone' | 'transcribe'>('generate')
+  /** "Usar" on a cloned voice: the Generate tab opens with it chosen */
+  const [useRequest, setUseRequest] = useState<(UseClonedVoiceRequest & { nonce: number }) | null>(null)
+  const useClonedVoice = useCallback((req: UseClonedVoiceRequest) => {
+    setUseRequest({ ...req, nonce: Date.now() })
+    setTab('generate')
+  }, [])
+  const clearUseRequest = useCallback(() => setUseRequest(null), [])
 
-  const { assets, reset, hasMore, loadingMore, loadMore, sentinelRef } = usePagedAssets({ type: 'audio', pageSize: 20, excludeUploads: true })
+  const { assets, reset, hasMore, initialLoading, loadingMore, loadMore, sentinelRef } = usePagedAssets({ type: 'audio', pageSize: 20, excludeUploads: true })
   const voiceAssets = useMemo(() => assets.filter((a: any) => getAudioKind(a) === 'voice'), [assets])
 
   useEffect(() => {
@@ -68,7 +75,17 @@ export function VoiceGenPage() {
       const isApimart = provider === 'apimart' || model.startsWith('apimart/')
       const isBytePlusArk = provider === 'byteplusark'
 
-      if (params.local && params.voiceId) {
+      if (params.cloned) {
+        // A cloned voice: the clone service speaks the line with the model the voice lives in
+        setAudioStatus({ status: 'starting', message: 'Generando con la voz clonada…', pct: 0 })
+        await api?.voiceClone.generate({
+          voiceId: params.voiceId,
+          text: params.prompt,
+          language: params.language,
+          ...(params.instructions ? { instructions: params.instructions } : {}),
+          ...(params.model ? { model: params.model } : {}),
+        })
+      } else if (params.local && params.voiceId) {
         setAudioStatus({ status: 'starting', message: 'Iniciando...', pct: 0 })
         await api?.local.audioGenerate({ voiceId: params.voiceId, prompt: params.prompt, engine: params.engine, speed: params.speed })
       } else if (isElevenLabs && params.mode === 'voicechanger') {
@@ -116,28 +133,43 @@ export function VoiceGenPage() {
     } catch (err: any) {
       console.error('Voice generation failed:', err)
       setAudioStatus(null)
-      setAudioError(err?.message || 'Error generando audio. Revisa la consola.')
+      setAudioError(errMsg(err) || 'Error generando audio. Revisa la consola.')
     }
   }, [reset])
 
+  // Section tabs: a segmented control, like the Playground's top bar
+  const tabs = (
+    <div className="flex-shrink-0 flex gap-1 bg-surface-900/40 rounded-pill p-1 border border-surface-800/60" role="tablist">
+      {([['generate', 'Generar'], ['clone', 'Clonar'], ['transcribe', 'Transcribir']] as const).map(([id, label]) => (
+        <button
+          key={id}
+          role="tab"
+          aria-selected={tab === id}
+          onClick={() => setTab(id)}
+          className={`px-3 py-1.5 rounded-pill text-xs font-medium transition-colors ${tab === id ? 'bg-surface-800 text-surface-100' : 'text-surface-500 hover:text-surface-100'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      <div className="flex items-center gap-1 px-4 pt-3 shrink-0" role="tablist">
-        {([['generate', 'Generar voz'], ['clone', 'Clonar voz'], ['design', 'Diseñar voz'], ['transcribe', 'Transcribir']] as const).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            className={`px-3 py-1.5 rounded-pill text-xs font-medium transition-colors ${tab === id ? 'bg-surface-800 text-ink' : 'text-surface-400 hover:text-ink hover:bg-surface-800/60'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === 'transcribe' ? <TranscribePanel /> : tab === 'design' ? <VoiceDesignPanel onSaved={reset} /> : tab === 'clone' ? <VoiceClonePanel voiceAssets={voiceAssets} onGenerated={reset} /> : <VoiceGenView
+      {/* Generate and the cloned voices draw the top bar themselves (they add their own actions to it) */}
+      {tab === 'transcribe' && (
+        <div className="flex-shrink-0 flex flex-wrap items-center gap-2 px-4 pt-4 pb-3 border-b border-surface-800">
+          <span className="text-sm font-semibold text-surface-200 mr-1">Voz</span>
+          {tabs}
+        </div>
+      )}
+      {tab === 'transcribe' ? <TranscribePanel /> : tab === 'clone' ? <VoiceClonedLibrary header={tabs} onUse={useClonedVoice} /> : <VoiceGenView
+        header={tabs}
+        useRequest={useRequest}
+        onUseRequestHandled={clearUseRequest}
         onGenerate={handleGenerate}
         voiceAssets={voiceAssets}
+        loading={initialLoading}
         hasMore={hasMore}
         loadingMore={loadingMore}
         loadMore={loadMore}
